@@ -576,8 +576,8 @@ def _upsert_crm_passenger(name: str, phone: str, whatsapp_user: str) -> None:
             """UPDATE livre_crm_passengers
                SET first_name=%s, last_name=%s, whatsapp_user=%s,
                    raw_payload=%s::jsonb, updated_at=NOW()
-               WHERE phone=%s""",
-            (first_name, last_name, whatsapp_user, json.dumps({"source": "whatsapp"}), effective_phone),
+               WHERE phone=%s OR whatsapp_user=%s""",
+            (first_name, last_name, whatsapp_user, json.dumps({"source": "whatsapp"}), effective_phone, whatsapp_user),
         )
         if cur.rowcount == 0:
             cur.execute(
