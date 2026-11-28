@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException, Request
 
 from app.core.database import get_cursor
+from app.integrations.custom_channel import _ensure_table, _send
 
 router = APIRouter(prefix="/webhooks/meta", tags=["meta-webhooks"])
 log = logging.getLogger("uvicorn.error")
@@ -71,4 +72,34 @@ async def receive_meta_webhook(request: Request):
                     )
                 saved += 1
                 log.info("[META TRACKING] wamid=%s recipient=%s status=%s error=%s", wamid, recipient, state, errors[0].get("code") if errors else "none")
-    return {"ok": True, "statuses_saved": saved}
+    forwarded = 0
+    for entry in body.get("entry", []):
+        for change in entry.get("changes", []):
+            value = change.get("value") or {}
+            for message in value.get("messages", []):
+                if str(message.get("type") or "") != "text":
+                    continue
+                text = str((message.get("text") or {}).get("body") or "").strip()
+                user = str(message.get("from") or "").strip()
+                if not text or not user:
+                    continue
+                phone = f"+{user}" if not user.startswith("+") else user
+                with get_cursor() as cur:
+                    _ensure_table(cur)
+                    cur.execute("SELECT conversation_id FROM livre_custom_channel_sessions WHERE whatsapp_user=%s", (user,))
+                    row = cur.fetchone()
+                conversation_id = row.get("conversation_id") if row else None
+                result = await _send(text, user, phone, conversation_id)
+                new_conversation_id = result.get("conversation_id") or conversation_id
+                if new_conversation_id:
+                    with get_cursor() as cur:
+                        _ensure_table(cur)
+                        cur.execute(
+                            """INSERT INTO livre_custom_channel_sessions (whatsapp_user, conversation_id, updated_at)
+                               VALUES (%s, %s, NOW())
+                               ON CONFLICT (whatsapp_user) DO UPDATE SET conversation_id=EXCLUDED.conversation_id, updated_at=NOW()""",
+                            (user, new_conversation_id),
+                        )
+                forwarded += 1
+                log.info("[META INBOUND] forwarded WhatsApp user_fp=%s conversation_id=%s", user[-4:], new_conversation_id or "new")
+    return {"ok": True, "statuses_saved": saved, "messages_forwarded": forwarded}
