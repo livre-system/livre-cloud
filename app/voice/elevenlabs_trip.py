@@ -857,6 +857,11 @@ async def conversation_init(request: Request):
         "[ELEVEN TRACE] stage=conversation_init caller_fp=%s called_number=%s conversation_id=%s",
         _diag_identity(whatsapp_user), called_number or "missing", conversation_id or "missing",
     )
+    first_message = (
+        f"Hola, {saved_name}. ¿Desde dónde salís? Escribí la dirección completa en un mensaje 📍"
+        if saved_name
+        else "¡Hola! Soy LIVI, tu asistente de Viaja Livre. ¿Desde dónde salís? Escribí la dirección completa en un mensaje 📍"
+    )
     return {
         "type": "conversation_initiation_client_data",
         "dynamic_variables": {
@@ -865,6 +870,11 @@ async def conversation_init(request: Request):
             "livre_whatsapp_phone": caller_phone,
             "livre_passenger_name": saved_name,
             "livre_conversation_id": conversation_id,
+        },
+        "conversation_config_override": {
+            "agent": {
+                "first_message": first_message,
+            }
         },
     }
 
