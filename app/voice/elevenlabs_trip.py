@@ -802,7 +802,11 @@ async def conversation_init(request: Request):
     if not caller_id and conversation_id:
         saved_user, saved_phone = _get_saved_identity(conversation_id)
         caller_id = saved_user or saved_phone
-    caller_phone = _whatsapp_phone(body, body, body)
+    # Native WhatsApp sends the real E.164 number in system__caller_id.
+    # Accept it only after strict normalization; never treat UUIDs as phones.
+    caller_phone = _normalize_e164(caller_id)
+    if not caller_phone:
+        caller_phone = _whatsapp_phone(body, body, body)
     if not caller_phone:
         caller_phone = _whatsapp_phone(
             {"livre_whatsapp_phone": body.get("livre_whatsapp_phone") or body.get("whatsapp_phone")},
