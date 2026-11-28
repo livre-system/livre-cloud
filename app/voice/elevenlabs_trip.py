@@ -573,13 +573,19 @@ def _upsert_crm_passenger(name: str, phone: str, whatsapp_user: str) -> None:
     last_name = (parts[1] if len(parts) > 1 else "-")[:120]
     with get_cursor() as cur:
         cur.execute(
-            """INSERT INTO livre_crm_passengers (first_name, last_name, phone, whatsapp_user, raw_payload, updated_at)
-               VALUES (%s, %s, %s, %s, %s::jsonb, NOW())
-               ON CONFLICT (phone) DO UPDATE SET first_name=EXCLUDED.first_name,
-                 last_name=EXCLUDED.last_name, whatsapp_user=EXCLUDED.whatsapp_user,
-                 updated_at=NOW()""",
-            (first_name, last_name, effective_phone, whatsapp_user, json.dumps({"source": "whatsapp"})),
+            """UPDATE livre_crm_passengers
+               SET first_name=%s, last_name=%s, whatsapp_user=%s,
+                   raw_payload=%s::jsonb, updated_at=NOW()
+               WHERE phone=%s""",
+            (first_name, last_name, whatsapp_user, json.dumps({"source": "whatsapp"}), effective_phone),
         )
+        if cur.rowcount == 0:
+            cur.execute(
+                """INSERT INTO livre_crm_passengers
+                   (first_name, last_name, phone, whatsapp_user, raw_payload, updated_at)
+                   VALUES (%s, %s, %s, %s, %s::jsonb, NOW())""",
+                (first_name, last_name, effective_phone, whatsapp_user, json.dumps({"source": "whatsapp"})),
+            )
 
 
 def _get_whatsapp_quote(quote_id: str | None, conversation_id: str, whatsapp_user: str, source: str = "whatsapp") -> dict | None:
@@ -839,7 +845,7 @@ async def conversation_init(request: Request):
                 )
                 row = cur.fetchone()
                 if row:
-                    saved_name = str(row[0] or "").strip()
+                    saved_name = str(row.get("passenger_name") or "").strip()
         except Exception:
             log.exception("[ELEVEN INIT] no se pudo recuperar nombre del pasajero")
     _save_conversation_identity(conversation_id, whatsapp_user, caller_phone or whatsapp_user)
