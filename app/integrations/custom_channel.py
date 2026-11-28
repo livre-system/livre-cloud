@@ -35,11 +35,31 @@ def _ensure_table(cur):
 async def _send(text: str, user: str, phone: str, conversation_id: str | None = None):
     if not TRIGGER_ID or not INBOUND_SECRET:
         raise RuntimeError("Custom Channel no configurado")
-    payload = {"data": {"type": "user_message", "text": text, "user_identifier": user}, "user_message_id": f"livre_{uuid.uuid4().hex}"}
+    identity_digits = "".join(ch for ch in (phone or user) if ch.isdigit())
+    saved_name = ""
+    with get_cursor() as cur:
+        cur.execute(
+            """SELECT TRIM(CONCAT_WS(' ', first_name, NULLIF(last_name, '-'))) AS passenger_name
+               FROM livre_crm_passengers
+               WHERE regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') = %s
+                  OR regexp_replace(COALESCE(whatsapp_user, ''), '[^0-9]', '', 'g') = %s
+               ORDER BY updated_at DESC NULLS LAST LIMIT 1""",
+            (identity_digits, identity_digits),
+        )
+        row = cur.fetchone()
+        saved_name = str((row or {}).get("passenger_name") or "").strip()
+    payload = {
+        "data": {"type": "user_message", "text": text, "user_identifier": user},
+        "user_message_id": f"livre_{uuid.uuid4().hex}",
+        "dynamic_variables": {
+            "livre_passenger_name": saved_name,
+            "livre_whatsapp_phone": phone,
+            "livre_whatsapp_user": user,
+            "livre_conversation_id": conversation_id or "",
+        },
+    }
     if conversation_id:
         payload["conversation_id"] = conversation_id
-    else:
-        payload["dynamic_variables"] = {"livre_whatsapp_phone": phone, "livre_whatsapp_user": user}
     async with httpx.AsyncClient(timeout=20) as client:
         response = await client.post(CUSTOM_URL.format(TRIGGER_ID), headers={"X-Webhook-Secret": INBOUND_SECRET}, json=payload)
     response.raise_for_status()
