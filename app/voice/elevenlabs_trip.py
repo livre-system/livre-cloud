@@ -938,6 +938,23 @@ async def elevenlabs_quote(request: Request):
         or ""
     ).strip()[:160]
     if not passenger_name:
+        # No bloquear a un pasajero existente si ElevenLabs no aplica la variable dinámica.
+        identity_digits = re.sub(r"\D", "", whatsapp_phone or whatsapp_user)
+        try:
+            with get_cursor() as cur:
+                cur.execute(
+                    """SELECT TRIM(CONCAT_WS(' ', first_name, NULLIF(last_name, '-'))) AS passenger_name
+                       FROM livre_crm_passengers
+                       WHERE regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') = %s
+                          OR regexp_replace(COALESCE(whatsapp_user, ''), '[^0-9]', '', 'g') = %s
+                       ORDER BY updated_at DESC NULLS LAST LIMIT 1""",
+                    (identity_digits, identity_digits),
+                )
+                row = cur.fetchone()
+                passenger_name = str((row or {}).get("passenger_name") or "").strip()[:160]
+        except Exception as exc:
+            log.warning("[ELEVEN QUOTE] stored passenger lookup failed error=%s", type(exc).__name__)
+    if not passenger_name:
         return {"result": "¿A nombre de quién registramos el viaje?"}
     option_text = _format_quote_message(options)
     quote_id = _save_whatsapp_quote(
