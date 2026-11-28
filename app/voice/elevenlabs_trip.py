@@ -848,6 +848,10 @@ async def conversation_init(request: Request):
                     saved_name = str(row.get("passenger_name") or "").strip()
         except Exception:
             log.exception("[ELEVEN INIT] no se pudo recuperar nombre del pasajero")
+    log.info(
+        "[ELEVEN INIT RESULT] identity_fp=%s saved_name=%r conversation_id=%s",
+        _diag_identity(whatsapp_user), saved_name, conversation_id or "missing",
+    )
     _save_conversation_identity(conversation_id, whatsapp_user, caller_phone or whatsapp_user)
     log.info(
         "[ELEVEN TRACE] stage=conversation_init caller_fp=%s called_number=%s conversation_id=%s",
