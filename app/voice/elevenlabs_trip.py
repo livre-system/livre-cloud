@@ -796,9 +796,11 @@ async def conversation_init(request: Request):
         body = await request.json()
     except Exception as exc:
         raise HTTPException(status_code=400, detail="JSON inválido") from exc
-    caller_id = str(body.get("caller_id") or body.get("system__caller_id") or body.get("whatsapp_user") or "").strip()
+    parameters = body.get("parameters", {}) or {}
+    data = body.get("data", {}) or {}
+    caller_id = str(body.get("caller_id") or body.get("system__caller_id") or parameters.get("caller_id") or parameters.get("system__caller_id") or data.get("caller_id") or data.get("system__caller_id") or body.get("whatsapp_user") or "").strip()
     called_number = str(body.get("called_number") or "").strip()
-    conversation_id = str(body.get("conversation_id") or "").strip()
+    conversation_id = str(body.get("conversation_id") or parameters.get("conversation_id") or data.get("conversation_id") or "").strip()
     if not caller_id and conversation_id:
         saved_user, saved_phone = _get_saved_identity(conversation_id)
         caller_id = saved_user or saved_phone
