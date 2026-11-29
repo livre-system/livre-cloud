@@ -1153,11 +1153,16 @@ async def elevenlabs_trip(request: Request):
     tool_call_id = body.get("tool_call_id", "")
     tool_name    = body.get("tool_name", "")
     parameters   = body.get("parameters", {}) or {}
+    data         = body.get("data", {}) or {}
 
-    # conversation_id puede venir en raíz o dentro de parameters
+    # conversation_id puede venir en raíz, parameters o data.
     conversation_id = (
         body.get("conversation_id")
         or parameters.get("conversation_id")
+        or data.get("conversation_id")
+        or body.get("system__conversation_id")
+        or parameters.get("system__conversation_id")
+        or data.get("system__conversation_id")
         or ""
     ).strip()
 
@@ -1165,8 +1170,7 @@ async def elevenlabs_trip(request: Request):
     # 1. parameters.origen / parameters.destino  (Webhook Tool estándar)
     # 2. body.origen / body.destino              (JSON simple de prueba)
     # 3. body.data.origen / body.data.destino    (payload anidado en data)
-    data = body.get("data", {}) or {}
-
+    # data ya fue extraído arriba; puede contener campos del webhook.
     origen = (
         parameters.get("origen")
         or body.get("origen")
