@@ -631,8 +631,22 @@ def _driver_trip_or_404(cur, trip_id: int, user: dict, include_terminal: bool = 
                END) AS service_type_name,
                t.fare AS fare,
                t.original_fare, t.discount_percentage, t.discount_amount,
-               t.final_fare, t.fare_source, t.whatsapp_user, t.passenger_name, t.whatsapp_phone
+               t.final_fare, t.fare_source, t.whatsapp_user,
+               COALESCE(
+                   NULLIF(TRIM(CONCAT_WS(' ', NULLIF(passenger.first_name, ''), NULLIF(passenger.last_name, '-'))), ''),
+                   NULLIF(t.passenger_name, ''), t.whatsapp_user
+               ) AS passenger_name,
+               COALESCE(passenger.phone, t.whatsapp_phone) AS whatsapp_phone
         FROM livi_trips t
+        LEFT JOIN LATERAL (
+            SELECT p.first_name, p.last_name, p.phone
+            FROM livre_crm_passengers p
+            WHERE regexp_replace(COALESCE(p.whatsapp_user, p.phone, ''), '[^0-9]', '', 'g') <> ''
+              AND regexp_replace(COALESCE(p.whatsapp_user, p.phone, ''), '[^0-9]', '', 'g') =
+                  regexp_replace(COALESCE(t.whatsapp_user, t.whatsapp_phone, ''), '[^0-9]', '', 'g')
+            ORDER BY p.updated_at DESC NULLS LAST, p.id DESC
+            LIMIT 1
+        ) passenger ON TRUE
         JOIN livre_driver_accounts a ON a.user_id = t.assigned_driver_user_id
         WHERE t.id = %s AND a.user_id = %s AND a.active = TRUE
           AND t.status IN ('assigned', 'arriving', 'in_progress'{terminal_statuses})
@@ -967,8 +981,22 @@ def driver_trips(cur=Depends(get_cursor_dep), user: dict = Depends(require_drive
                END) AS service_type_name,
                t.fare AS fare,
                t.original_fare, t.discount_percentage, t.discount_amount,
-               t.final_fare, t.fare_source, t.whatsapp_user, t.passenger_name, t.whatsapp_phone
+               t.final_fare, t.fare_source, t.whatsapp_user,
+               COALESCE(
+                   NULLIF(TRIM(CONCAT_WS(' ', NULLIF(passenger.first_name, ''), NULLIF(passenger.last_name, '-'))), ''),
+                   NULLIF(t.passenger_name, ''), t.whatsapp_user
+               ) AS passenger_name,
+               COALESCE(passenger.phone, t.whatsapp_phone) AS whatsapp_phone
         FROM livi_trips t
+        LEFT JOIN LATERAL (
+            SELECT p.first_name, p.last_name, p.phone
+            FROM livre_crm_passengers p
+            WHERE regexp_replace(COALESCE(p.whatsapp_user, p.phone, ''), '[^0-9]', '', 'g') <> ''
+              AND regexp_replace(COALESCE(p.whatsapp_user, p.phone, ''), '[^0-9]', '', 'g') =
+                  regexp_replace(COALESCE(t.whatsapp_user, t.whatsapp_phone, ''), '[^0-9]', '', 'g')
+            ORDER BY p.updated_at DESC NULLS LAST, p.id DESC
+            LIMIT 1
+        ) passenger ON TRUE
         WHERE (
             (
                 EXISTS (
