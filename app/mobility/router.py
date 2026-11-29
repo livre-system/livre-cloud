@@ -45,7 +45,7 @@ from app.mobility.schemas import (
     TripQuoteRequest,
     TripRequestResponse,
 )
-from app.voice.elevenlabs_trip import send_tracking_message
+from app.voice.elevenlabs_trip import _save_trip, send_tracking_message
 
 
 def should_send_tracking_message(previous_status: str | None, new_status: str) -> bool:
