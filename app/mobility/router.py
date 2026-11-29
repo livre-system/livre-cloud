@@ -281,39 +281,43 @@ def request_trip(payload: TripRequest, request: Request, cur=Depends(get_cursor_
         log.error("[TRIP REQUEST] Intento de creación sin identificador de pasajero")
         raise HTTPException(status_code=400, detail="Identificador de pasajero es obligatorio")
 
-    cur.execute(
-        """
-        INSERT INTO livi_trips
-            (conversation_id, user_id, origen, destino, origen_latitude, origen_longitude, destino_latitude, destino_longitude, whatsapp_user, tracking_token,
-             assigned_driver_user_id, tracking_driver_name, service_type_id,
-             fare, original_fare, discount_percentage, discount_amount, final_fare, fare_source,
-             activity_type, source, status, created_at, updated_at)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NULL, NULL, %s, %s, %s, %s, %s, %s, %s, %s, 'searching', NOW(), NOW())
-        RETURNING id, tracking_token, status
-        """,
-        (
-            conversation_id,
-            user["id"] if user else None,
-            origin,
-            destination,
-            coordinates["origen_latitude"],
-            coordinates["origen_longitude"],
-            coordinates["destino_latitude"],
-            coordinates["destino_longitude"],
-            passenger_identity,
-            tracking_token,
-            payload.service_type_id,
-            financials["original_fare"],
-            financials["original_fare"],
-            financials["discount_percentage"],
-            financials["discount_amount"],
-            financials["final_fare"],
-            FARE_SOURCE_COMMERCIAL,
-            payload.activity_type,
-            "web",
-        ),
-    )
-    trip = cur.fetchone()
+    try:
+        cur.execute(
+            """
+            INSERT INTO livi_trips
+                (conversation_id, user_id, origen, destino, origen_latitude, origen_longitude, destino_latitude, destino_longitude, whatsapp_user, tracking_token,
+                 assigned_driver_user_id, tracking_driver_name, service_type_id,
+                 fare, original_fare, discount_percentage, discount_amount, final_fare, fare_source,
+                 activity_type, source, status, created_at, updated_at)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NULL, NULL, %s, %s, %s, %s, %s, %s, %s, %s, 'searching', NOW(), NOW())
+            RETURNING id, tracking_token, status
+            """,
+            (
+                conversation_id,
+                user["id"] if user else None,
+                origin,
+                destination,
+                coordinates["origen_latitude"],
+                coordinates["origen_longitude"],
+                coordinates["destino_latitude"],
+                coordinates["destino_longitude"],
+                passenger_identity,
+                tracking_token,
+                payload.service_type_id,
+                financials["original_fare"],
+                financials["original_fare"],
+                financials["discount_percentage"],
+                financials["discount_amount"],
+                financials["final_fare"],
+                FARE_SOURCE_COMMERCIAL,
+                payload.activity_type,
+                "web",
+            ),
+        )
+        trip = cur.fetchone()
+    except Exception as exc:
+        log.exception("[TRIP REQUEST] Error creando viaje desde dashboard")
+        raise HTTPException(status_code=500, detail="No se pudo registrar el viaje en la base operativa") from exc
     passenger_url = os.getenv("PASSENGER_APP_URL", "https://livre-pasajeros-production.up.railway.app")
     tracking_url = f"{passenger_url.rstrip('/')}?token={quote(tracking_token)}"
     return TripRequestResponse(
