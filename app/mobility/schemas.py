@@ -4,20 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-
-TripStatus = Literal[
-    "pending",
-    "searching",
-    "scheduled",
-    "assigned",
-    "arriving",
-    "in_progress",
-    "conflict",
-    "lost",
-    "completed",
-    "cancelled",
-]
-
+from app.mobility.status import TripStatus
 DriverOperationalStatus = Literal["available", "unavailable", "out_of_service"]
 
 

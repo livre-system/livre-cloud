@@ -47,6 +47,7 @@ from app.mobility.schemas import (
     TripQuoteRequest,
     TripRequestResponse,
 )
+from app.mobility.status import can_transition, is_terminal
 from app.voice.elevenlabs_trip import _save_trip, send_tracking_message
 
 
@@ -357,6 +358,11 @@ def update_trip_status(
     """Actualiza el estado desde el circuito autenticado de conductor/operación."""
     trip_action_limiter.check(client_key(request, "trip-status"))
     trip = _driver_trip_or_404(cur, trip_id, user)
+    if not can_transition(trip["status"], payload.status):
+        raise HTTPException(
+            status_code=409,
+            detail=f"Transición de viaje inválida: {trip['status']} -> {payload.status}",
+        )
     cur.execute(
         """
         UPDATE livi_trips
