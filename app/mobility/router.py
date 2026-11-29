@@ -13,6 +13,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from urllib.parse import quote
 
 import httpx
+import json
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 
 from app.core.database import get_cursor_dep
@@ -25,6 +26,7 @@ from app.integrations.historical_quote import FARE_SOURCE_COMMERCIAL, commercial
 from app.memory.structured_ingestion import schedule_audio_transcription, schedule_conversation_message
 from app.mobility.coordinates import resolve_trip_coordinates
 from app.mobility.schemas import (
+    CancelTripRequest,
     DriverTrip,
     DriverHistoryResponse,
     DriverShiftClosure,
@@ -411,6 +413,7 @@ def public_tracking(tracking_token: str, cur=Depends(get_cursor_dep)):
     cur.execute(
         """
         SELECT id, origen, destino, status, created_at, assigned_driver_user_id,
+               conflict_reason,
                tracking_driver_name, tracking_plate, tracking_vehicle_model,
                tracking_vehicle_color, tracking_latitude,
                tracking_longitude, tracking_location_updated_at, fare, original_fare,
@@ -436,6 +439,7 @@ def public_tracking(tracking_token: str, cur=Depends(get_cursor_dep)):
     return PassengerTrackingTrip(
         **data,
         driver_reassignment_pending=bool(trip.get("driver_reassignment_pending", False)),
+        cancellation_reason=trip.get("conflict_reason"),
     )
 
 
@@ -446,8 +450,13 @@ def force_cancel_trip(trip_id: int, cur=Depends(get_cursor_dep)):
     return {"status": "ok", "trip_id": trip_id}
 
 @router.post("/tracking/{tracking_token}/cancel")
-def passenger_cancel_tracking(tracking_token: str, cur=Depends(get_cursor_dep)):
+def passenger_cancel_tracking(
+    tracking_token: str,
+    payload: CancelTripRequest,
+    cur=Depends(get_cursor_dep),
+):
     """Cancela un pedido sólo mientras todavía no fue tomado por un conductor."""
+    cancel_reason = str(payload.reason or "").strip()[:500] or "Motivo no informado"
     cur.execute(
         """SELECT assigned_driver_user_id FROM livi_trips
            WHERE tracking_token = %s AND created_at > NOW() - (%s * INTERVAL '1 hour')
@@ -457,12 +466,12 @@ def passenger_cancel_tracking(tracking_token: str, cur=Depends(get_cursor_dep)):
     previous_assignment = cur.fetchone()
     cur.execute(
         """UPDATE livi_trips
-              SET status = 'cancelled', conflict_reason = COALESCE(conflict_reason, 'cancelled_by_passenger'), updated_at = NOW()
+              SET status = 'cancelled', conflict_reason = COALESCE(conflict_reason, %s), updated_at = NOW()
             WHERE tracking_token = %s
               AND created_at > NOW() - (%s * INTERVAL '1 hour')
               AND status IN ('pending', 'searching', 'scheduled', 'assigned', 'arriving', 'waiting', 'in_progress')
             RETURNING id, status, assigned_driver_user_id""",
-        (tracking_token, PUBLIC_TRACKING_TOKEN_TTL_HOURS),
+        (f"cancelled_by_passenger: {cancel_reason}", tracking_token, PUBLIC_TRACKING_TOKEN_TTL_HOURS),
     )
     cancelled = cur.fetchone()
     if cancelled:
@@ -473,7 +482,7 @@ def passenger_cancel_tracking(tracking_token: str, cur=Depends(get_cursor_dep)):
                 ON CONFLICT (event_key) DO NOTHING""", (
                     cancelled["id"], previous_assignment["assigned_driver_user_id"],
                     f"passenger_cancelled:{cancelled['id']}",
-                    json.dumps({"assigned_driver_user_id": previous_assignment["assigned_driver_user_id"]}),
+                    json.dumps({"assigned_driver_user_id": previous_assignment["assigned_driver_user_id"], "reason": cancel_reason}),
                 ))
         return {"trip_id": cancelled["id"], "status": cancelled["status"]}
     cur.execute("SELECT status FROM livi_trips WHERE tracking_token = %s", (tracking_token,))

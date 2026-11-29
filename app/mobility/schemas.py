@@ -21,6 +21,10 @@ TripStatus = Literal[
 DriverOperationalStatus = Literal["available", "unavailable", "out_of_service"]
 
 
+class CancelTripRequest(BaseModel):
+    reason: str | None = Field(default=None, max_length=500)
+
+
 class LocationUpdate(BaseModel):
     latitude: float = Field(ge=-90, le=90)
     longitude: float = Field(ge=-180, le=180)
@@ -96,6 +100,7 @@ class PublicTrip(BaseModel):
 
 class PassengerTrackingTrip(PublicTrip):
     driver_reassignment_pending: bool = False
+    cancellation_reason: str | None = None
 
 
 class DriverTrip(PublicTrip):
