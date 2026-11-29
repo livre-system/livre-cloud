@@ -688,13 +688,13 @@ def _save_trip(
         cur.execute(
             """
             INSERT INTO livi_trips
-                (conversation_id, origen, destino, origen_latitude, origen_longitude, destino_latitude, destino_longitude, whatsapp_user, whatsapp_user_id, whatsapp_phone, passenger_name, tool_call_id,
+                (conversation_id, origen, destino, origen_latitude, origen_longitude, destino_latitude, destino_longitude, whatsapp_user, passenger_name, tool_call_id,
                  tracking_token, assigned_driver_user_id, tracking_driver_name,
                  service_type_id, service_type_name, fare, quote_id,
                  original_fare, discount_percentage, discount_amount, final_fare, fare_source,
                  activity_type, source, status, scheduled_at, payment_status, payment_method,
                  payment_provider, paid_at, payment_reference, created_at, updated_at)
-                 VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NULL, NULL, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                 VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NULL, NULL, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             RETURNING id;
             """,
             (
@@ -703,8 +703,6 @@ def _save_trip(
                 destino,
                 coordinates.get("origen_latitude", coordinates.get("origin_latitude")), coordinates.get("origen_longitude", coordinates.get("origin_longitude")), coordinates.get("destino_latitude", coordinates.get("destination_latitude")), coordinates.get("destino_longitude", coordinates.get("destination_longitude")),
                 whatsapp_user or "",
-                whatsapp_user or "",
-                whatsapp_phone or "",
                 passenger_name or "",
                 tool_call_id or "",
                 tracking_token,
