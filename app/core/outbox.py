@@ -68,9 +68,17 @@ def mark_failed(event_id: int, error: str, attempts: int) -> None:
 from app.voice.elevenlabs_admin import send_arrival_whatsapp
 
 def dispatch_event(event: dict[str, Any]) -> None:
-    """Entrega al sink configurado; no marca éxito si no hay sink."""
+    """Entrega al sink configurado; los viajes de prueba no generan avisos externos."""
     if not event.get("event_key"):
         raise RuntimeError(f"outbox event {event.get('id')} missing event_key")
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT activity_type FROM livi_trips WHERE id = %s", (event.get("trip_id"),))
+            trip = cur.fetchone()
+    activity_type = trip.get("activity_type") if isinstance(trip, dict) else trip[0] if trip else None
+    if activity_type == "test":
+        log.info("[OUTBOX TRACE] stage=test_event_suppressed trip_id=%s event_type=%s", event.get("trip_id"), event.get("event_type"))
+        return
     log.info("[OUTBOX TRACE] stage=dispatch_start event_id=%s event_key=%s trip_id=%s event_type=%s", event.get("id"), str(event.get("event_key"))[:12], event.get("trip_id"), event.get("event_type"))
     if event["event_type"] == "status_changed":
         # Manejo de formato híbrido: el nuevo payload tiene estructura anidada, el viejo no

@@ -203,6 +203,32 @@ def trip_timeline(
 _ALLOWED_CRM_ROLES = {"crm", "crm_admin"}
 
 
+@router.post("/test-trips/cleanup")
+def cleanup_test_trips(
+    older_than_minutes: int = Query(60, ge=5, le=10080),
+    include_open: bool = Query(False),
+    user: dict = Depends(_require_crm_admin),
+    cur=Depends(get_cursor_dep),
+):
+    """Elimina sólo viajes de prueba antiguos, sin tocar viajes reales."""
+    statuses = "" if include_open else "AND status IN ('completed', 'cancelled', 'lost')"
+    cur.execute(
+        f"""DELETE FROM livi_trips
+              WHERE activity_type = 'test'
+                AND created_at < NOW() - (%s * INTERVAL '1 minute')
+                {statuses}
+              RETURNING id""",
+        (older_than_minutes,),
+    )
+    deleted = [row["id"] for row in cur.fetchall()]
+    return {
+        "deleted_count": len(deleted),
+        "deleted_trip_ids": deleted,
+        "older_than_minutes": older_than_minutes,
+        "include_open": include_open,
+    }
+
+
 @router.get("/users/{user_id}/roles")
 def list_user_roles(user_id: str, user: dict = Depends(_require_crm_admin), cur=Depends(get_cursor_dep)):
     cur.execute("SELECT id, username, name FROM livre_users WHERE id = %s", (user_id,))
