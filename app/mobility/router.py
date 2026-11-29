@@ -979,6 +979,10 @@ def driver_trips(cur=Depends(get_cursor_dep), user: dict = Depends(require_drive
                 )
                 AND t.status IN ('scheduled', 'searching')
                 AND t.assigned_driver_user_id IS NULL
+                AND (
+                    t.status = 'scheduled'
+                    OR t.created_at >= NOW() - (%s || ' minutes')::interval
+                )
                 AND NOT EXISTS (
                     SELECT 1 FROM livre_trip_driver_exclusions excluded
                     WHERE excluded.trip_id = t.id
@@ -992,7 +996,7 @@ def driver_trips(cur=Depends(get_cursor_dep), user: dict = Depends(require_drive
         )
         ORDER BY t.created_at DESC
         """,
-        (user["id"], user["id"], user["id"]),
+        (user["id"], str(timeout_minutes), user["id"], user["id"]),
     )
     return [_driver_trip(row) for row in cur.fetchall()]
 
