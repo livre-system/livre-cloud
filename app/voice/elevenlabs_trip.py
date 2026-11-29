@@ -589,18 +589,22 @@ def _upsert_crm_passenger(name: str, phone: str, whatsapp_user: str) -> None:
 
 
 def _get_whatsapp_quote(quote_id: str | None, conversation_id: str, whatsapp_user: str, source: str = "whatsapp") -> dict | None:
-    """Recupera la cotización vigente; tolera quote_id ausente o cambiado por ElevenLabs."""
+    """Recupera la cotización vigente; la conversación es la clave primaria del flujo.
+
+    ElevenLabs puede devolver el mismo teléfono con otra representación o no incluirlo
+    en la llamada final. El conversation_id evita descartar una cotización válida.
+    """
     with get_cursor() as cur:
         if quote_id:
             cur.execute(
                 """
                 SELECT quote_id, origen, destino, options, passenger_name
                 FROM livi_whatsapp_quotes
-                WHERE quote_id = %s AND conversation_id = %s AND whatsapp_user = %s
+                WHERE quote_id = %s AND conversation_id = %s
                   AND source = %s AND consumed_at IS NULL AND expires_at > NOW()
                 FOR UPDATE
                 """,
-                (quote_id, conversation_id, whatsapp_user, source),
+                (quote_id, conversation_id, source),
             )
             row = cur.fetchone()
             if row:
@@ -609,14 +613,14 @@ def _get_whatsapp_quote(quote_id: str | None, conversation_id: str, whatsapp_use
             """
             SELECT quote_id, origen, destino, options, passenger_name
             FROM livi_whatsapp_quotes
-            WHERE conversation_id = %s AND whatsapp_user = %s
+            WHERE conversation_id = %s
               AND source = %s AND consumed_at IS NULL AND expires_at > NOW()
               AND origen <> '__identity__' AND destino <> '__identity__'
             ORDER BY created_at DESC
             LIMIT 1
             FOR UPDATE
             """,
-            (conversation_id, whatsapp_user, source),
+            (conversation_id, source),
         )
         return cur.fetchone()
 
