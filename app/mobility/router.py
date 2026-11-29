@@ -289,7 +289,7 @@ def request_trip(payload: TripRequest, request: Request, cur=Depends(get_cursor_
                  assigned_driver_user_id, tracking_driver_name, service_type_id,
                  fare, original_fare, discount_percentage, discount_amount, final_fare, fare_source,
                  activity_type, source, status, created_at, updated_at)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NULL, NULL, %s, %s, %s, %s, %s, %s, %s, %s, 'searching', NOW(), NOW())
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NULL, NULL, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'searching', NOW(), NOW())
             RETURNING id, tracking_token, status
             """,
             (
@@ -317,8 +317,7 @@ def request_trip(payload: TripRequest, request: Request, cur=Depends(get_cursor_
         trip = cur.fetchone()
     except Exception as exc:
         log.exception("[TRIP REQUEST] Error creando viaje desde dashboard")
-        detail = f"No se pudo registrar el viaje: {type(exc).__name__}: {str(exc)[:240]}"
-        raise HTTPException(status_code=500, detail=detail) from exc
+        raise HTTPException(status_code=500, detail="No se pudo registrar el viaje en la base operativa") from exc
     passenger_url = os.getenv("PASSENGER_APP_URL", "https://livre-pasajeros-production.up.railway.app")
     tracking_url = f"{passenger_url.rstrip('/')}?token={quote(tracking_token)}"
     return TripRequestResponse(
