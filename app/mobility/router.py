@@ -288,7 +288,7 @@ def request_trip(payload: TripRequest, request: Request, cur=Depends(get_cursor_
         financials = commercial_fare(payload.fare, service_type_id=str(payload.service_type_id))
     except Exception as exc:
         log.exception("[TRIP REQUEST] Error preparando viaje")
-        raise HTTPException(status_code=500, detail="No se pudo preparar el viaje") from exc
+        raise HTTPException(status_code=500, detail=f"No se pudo preparar el viaje: {type(exc).__name__}: {str(exc)[:240]}") from exc
     passenger_identity = (payload.whatsapp_user or "").strip()
     conversation_id = f"web-{tracking_token}"
     # La app de conductores crea pedidos operativos desde la web; no tiene
