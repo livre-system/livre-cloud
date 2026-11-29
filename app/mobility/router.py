@@ -268,9 +268,13 @@ def request_trip(payload: TripRequest, request: Request, cur=Depends(get_cursor_
     destination = payload.destination.strip()
     if origin.casefold() == destination.casefold():
         raise HTTPException(status_code=422, detail="El origen y el destino deben ser distintos")
-    coordinates = resolve_trip_coordinates(origin, destination)
-    tracking_token = secrets.token_urlsafe(32)
-    financials = commercial_fare(payload.fare, service_type_id=str(payload.service_type_id))
+    try:
+        coordinates = resolve_trip_coordinates(origin, destination)
+        tracking_token = secrets.token_urlsafe(32)
+        financials = commercial_fare(payload.fare, service_type_id=str(payload.service_type_id))
+    except Exception as exc:
+        log.exception("[TRIP REQUEST] Error preparando viaje")
+        raise HTTPException(status_code=500, detail=f"preparación: {type(exc).__name__}: {str(exc)[:240]}") from exc
     passenger_identity = (payload.whatsapp_user or "").strip()
     conversation_id = f"web-{tracking_token}"
     # La app de conductores crea pedidos operativos desde la web; no tiene
@@ -306,7 +310,7 @@ def request_trip(payload: TripRequest, request: Request, cur=Depends(get_cursor_
         )
     except Exception as exc:
         log.exception("[TRIP REQUEST] Error creando viaje desde dashboard")
-        raise HTTPException(status_code=500, detail="No se pudo registrar el viaje en la base operativa") from exc
+        raise HTTPException(status_code=500, detail=f"guardado: {type(exc).__name__}: {str(exc)[:240]}") from exc
     passenger_url = os.getenv("PASSENGER_APP_URL", "https://livre-pasajeros-production.up.railway.app")
     tracking_url = f"{passenger_url.rstrip('/')}?token={quote(tracking_token)}"
     return TripRequestResponse(
