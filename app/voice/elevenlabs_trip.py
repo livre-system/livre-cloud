@@ -813,9 +813,13 @@ async def conversation_init(request: Request):
     if not caller_phone:
         caller_phone = _whatsapp_phone(
             {"livre_whatsapp_phone": body.get("livre_whatsapp_phone") or body.get("whatsapp_phone")},
-            body.get("parameters", {}) or {},
-            body.get("data", {}) or {},
+            parameters,
+            data,
         )
+    if not caller_phone:
+        saved_user, saved_phone = _recent_single_identity()
+        caller_phone = _normalize_e164(saved_phone or saved_user)
+
     whatsapp_user = caller_phone.removeprefix("+") if caller_phone else caller_id.removeprefix("+")
 
     log.info(
