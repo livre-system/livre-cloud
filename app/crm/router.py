@@ -140,6 +140,66 @@ def outbox_status(
     }
 
 
+def _timeline_iso(value):
+    return value.isoformat() if hasattr(value, "isoformat") else value
+
+
+def _trip_timeline_payload(trip: dict, events: list[dict]) -> dict:
+    """Build a sanitized operational timeline for CRM diagnostics."""
+    return {
+        "trip": {
+            "id": trip["id"],
+            "origin": trip.get("origen"),
+            "destination": trip.get("destino"),
+            "status": trip.get("status"),
+            "passenger_name": trip.get("passenger_name"),
+            "passenger_phone": trip.get("whatsapp_user"),
+            "assigned_driver_user_id": trip.get("assigned_driver_user_id"),
+            "created_at": _timeline_iso(trip.get("created_at")),
+            "updated_at": _timeline_iso(trip.get("updated_at")),
+            "conflict_reason": trip.get("conflict_reason"),
+        },
+        "events": [
+            {
+                "event_type": event.get("event_type"),
+                "actor_user_id": event.get("actor_user_id"),
+                "actor_role": event.get("actor_role"),
+                "previous_status": event.get("previous_status"),
+                "new_status": event.get("new_status"),
+                "metadata": event.get("metadata") or {},
+                "created_at": _timeline_iso(event.get("created_at")),
+            }
+            for event in events
+        ],
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+@router.get("/trips/{trip_id}/timeline")
+def trip_timeline(
+    trip_id: int,
+    user: dict = Depends(_require_crm_operator),
+    cur=Depends(get_cursor_dep),
+):
+    """Reconstruye el recorrido operativo de un viaje para diagnóstico CRM."""
+    cur.execute(
+        """SELECT id, origen, destino, status, passenger_name, whatsapp_user,
+                  assigned_driver_user_id, created_at, updated_at, conflict_reason
+             FROM livi_trips WHERE id = %s""",
+        (trip_id,),
+    )
+    trip = cur.fetchone()
+    if not trip:
+        raise HTTPException(status_code=404, detail="Viaje no encontrado")
+    cur.execute(
+        """SELECT event_type, actor_user_id, actor_role, previous_status,
+                  new_status, metadata, created_at
+             FROM livre_trip_audit_events
+            WHERE trip_id = %s
+            ORDER BY created_at ASC, id ASC""",
+        (trip_id,),
+    )
+    return _trip_timeline_payload(dict(trip), [dict(event) for event in cur.fetchall()])
 _ALLOWED_CRM_ROLES = {"crm", "crm_admin"}
 
 
