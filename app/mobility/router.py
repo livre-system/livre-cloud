@@ -294,7 +294,7 @@ def request_trip(payload: TripRequest, request: Request, cur=Depends(get_cursor_
             """,
             (
                 conversation_id,
-                user["id"] if user else None,
+                None,
                 origin,
                 destination,
                 coordinates["origen_latitude"],
