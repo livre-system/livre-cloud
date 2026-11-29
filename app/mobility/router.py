@@ -454,9 +454,22 @@ def force_cancel_trip(
     cur=Depends(get_cursor_dep),
     user: dict = Depends(_require_crm_operator),
 ):
-    """Parche de emergencia para liberar viajes colgados."""
-    cur.execute("UPDATE livi_trips SET status = 'cancelled', conflict_reason = 'manual_admin_cleanup' WHERE id = %s", (trip_id,))
-    return {"status": "ok", "trip_id": trip_id}
+    cur.execute(
+        """SELECT id, status FROM livi_trips WHERE id = %s FOR UPDATE""",
+        (trip_id,),
+    )
+    trip = cur.fetchone()
+    if not trip:
+        raise HTTPException(status_code=404, detail="Viaje no encontrado")
+    if trip["status"] in {"completed", "cancelled"}:
+        return {"status": trip["status"], "trip_id": trip_id}
+    cur.execute("UPDATE livi_trips SET status = 'cancelled', conflict_reason = 'manual_admin_cleanup', updated_at = NOW() WHERE id = %s", (trip_id,))
+    record_trip_event(
+        cur, trip_id=trip_id, actor_user_id=user.get("id"), actor_role="crm",
+        event_type="admin_cancelled", previous_status=trip["status"],
+        new_status="cancelled", metadata={"reason": "manual_admin_cleanup"},
+    )
+    return {"status": "cancelled", "trip_id": trip_id}
 
 @router.post("/tracking/{tracking_token}/cancel")
 def passenger_cancel_tracking(
