@@ -1,0 +1,60 @@
+name: Livre suite QA
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  suite-doctor:
+    runs-on: ubuntu-latest
+    env:
+      CREDENTIALS_SECRET: MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=
+      PYTHONPATH: .
+    steps:
+      - name: Checkout backend
+        uses: actions/checkout@v4
+        with:
+          path: livre-cloud
+      - name: Checkout dashboard
+        uses: actions/checkout@v4
+        with:
+          repository: livre-system/livre-chatbot
+          path: livre-chatbot
+      - name: Checkout passengers
+        uses: actions/checkout@v4
+        with:
+          repository: livre-system/livre-pasajeros
+          path: livre-pasajeros
+      - name: Checkout conductor
+        uses: actions/checkout@v4
+        with:
+          repository: livre-system/livre-conductor
+          path: livre-conductor
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install backend dependencies
+        working-directory: livre-cloud
+        run: python -m pip install -r requirements.txt -r requirements-dev.txt
+      - name: Install passenger dependencies
+        working-directory: livre-pasajeros
+        run: npm ci
+      - name: Run complete Suite Doctor
+        working-directory: livre-cloud
+        run: python qa/suite_doctor.py --json qa/last-suite-report.json
+      - name: Upload diagnostic report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: livre-suite-report-${{ github.sha }}
+          path: livre-cloud/qa/last-suite-report.json
+          if-no-files-found: ignore
