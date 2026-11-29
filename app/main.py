@@ -65,6 +65,12 @@ async def _outbox_loop():
 app = FastAPI(title="Livre Cloud", lifespan=lifespan)
 
 app.add_middleware(
+    SessionMiddleware,
+    secret_key=SESSION_SECRET,
+    https_only=True,
+    same_site="none",
+)
+app.add_middleware(
     CORSMiddleware,
     allow_origins=[
         "https://livre-chatbot.vercel.app",
@@ -77,14 +83,9 @@ app.add_middleware(
     ],
     allow_origin_regex=r"https://livre-conductor(?:-[a-z0-9-]+)?\.vercel\.app",
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-app.add_middleware(
-    SessionMiddleware,
-    secret_key=SESSION_SECRET,
-    https_only=True,
-    same_site="none",
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Accept", "Authorization", "Content-Type", "Origin", "X-Requested-With"],
+    expose_headers=["Content-Length", "Content-Type"],
 )
 
 app.include_router(auth_router)
