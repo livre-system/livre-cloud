@@ -134,7 +134,7 @@ def test_driver_trips_returns_available_open_trips_and_own_assignments():
     assert "t.created_at >= NOW() - (%s || ' minutes')::interval" in query
     assert "t.assigned_driver_user_id = %s" in query
     assert "t.status IN ('assigned', 'arriving', 'in_progress')" in query
-    assert params == ("driver-a", "10", "driver-a", "driver-a")
+    assert params == ("driver-a", "10", "driver-a", "driver-a", "driver-a")
 
 
 def test_crm_assignment_is_atomic_and_requires_available_driver():
@@ -211,7 +211,9 @@ def test_driver_trip_serializes_commercial_fare_fields():
         "final_fare": 4295.90,
         "fare_source": "commercial",
         "scheduled_at": None,
-    }
+        "passenger_name": None,
+        "passenger_phone": None,
+        }
 
 
 def test_driver_trip_keeps_legacy_fare_without_commercial_fields():

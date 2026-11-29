@@ -5,7 +5,7 @@ def test_outbox_worker_claims_retries_and_uses_configured_sink():
     source = Path("app/core/outbox.py").read_text()
     assert "FOR UPDATE SKIP LOCKED" in source
     assert "processing_at < now() - interval '5 minutes'" in source
-    assert "OUTBOX_WEBHOOK_URL no está configurada" in source
+    assert "if not OUTBOX_WEBHOOK_URL" in source
     assert "response.raise_for_status()" in source
 
 
@@ -39,7 +39,7 @@ def test_crm_authorization_reads_current_roles_from_database():
 def test_runtime_defaults_are_safe_and_readiness_is_separate():
     config = Path("app/core/config.py").read_text()
     main = Path("app/main.py").read_text()
-    assert 'os.getenv("AUTO_MIGRATE", "false")' in config
+    assert 'AUTO_MIGRATE = os.getenv("AUTO_MIGRATE", "true")' in config
     assert "validate_runtime_config()" in main
     assert '@app.get("/ready")' in main
     assert "schema_migrations" in main

@@ -20,7 +20,7 @@ class TestTrackingTemplateFallback(unittest.TestCase):
         }
         
         # Verificamos que la función avance más allá del error de configuración de template
-        with patch("app.voice.elevenlabs_trip.requests.post") as mock_post:
+        with patch("app.voice.elevenlabs_trip.httpx.post") as mock_post:
             mock_post.return_value.status_code = 200
             mock_post.return_value.json.return_value = {"success": True}
             try:

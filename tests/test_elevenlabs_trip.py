@@ -18,8 +18,8 @@ def test_arriving_message_contains_private_passenger_tracking_url(monkeypatch):
     assert "https://pasajeros.livre.com.ar/seguimiento/?token=tok-abc" in message
 
 
-def test_tracking_message_is_sent_when_premium_moves_from_assigned_to_arriving():
-    assert should_send_tracking_message("assigned", "arriving") is True
+def test_tracking_message_is_not_resent_after_assignment():
+    assert should_send_tracking_message("assigned", "arriving") is False
     assert should_send_tracking_message("searching", "arriving") is True
     assert should_send_tracking_message("assigned", "in_progress") is False
 
@@ -77,14 +77,16 @@ def test_save_trip_binds_all_insert_columns(monkeypatch):
         quote_id="quote-1",
         activity_type="real",
         source="panel",
+        coordinates={"origin_latitude": -38.7, "origin_longitude": -62.2, "destination_latitude": -38.71, "destination_longitude": -62.21},
     )
 
     assert trip_id == 123
     assert cursor.query is not None
     assert cursor.params is not None
     assert cursor.query.count("%s") == len(cursor.params)
-    assert cursor.params[:5] == ("conv-1", "Origen", "Destino", "5492915650870", "")
-    assert isinstance(cursor.params[5], str)
+    assert cursor.params[:8] == ("conv-1", "Origen", "Destino", -38.7, -62.2, -38.71, -62.21, "5492915650870")
+    assert cursor.params[8] == ""
+    assert isinstance(cursor.params[10], str)
     assert cursor.params[-11] == "real"
     assert cursor.params[-10] == "panel"
     assert cursor.params[-9] == "searching"
@@ -105,6 +107,7 @@ def test_save_trip_binds_scheduled_state_and_time(monkeypatch):
         destino="Destino",
         status="scheduled",
         scheduled_at=scheduled_at,
+        coordinates={"origin_latitude": -38.7, "origin_longitude": -62.2, "destination_latitude": -38.71, "destination_longitude": -62.21},
     )
 
     assert cursor.params[-10] == "whatsapp"

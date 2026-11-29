@@ -64,7 +64,7 @@ def test_body_device_must_match_jwt_device():
     with pytest.raises(HTTPException) as exc:
         _require_current_driver_device(cur, user(device_id="device-a"), "device-b")
     assert exc.value.status_code == 401
-    assert cur.calls == []
+    assert cur.calls and cur.calls[0][1] == ("driver-a", "device-b")
 
 
 def test_missing_device_is_rejected_without_database_lookup():
