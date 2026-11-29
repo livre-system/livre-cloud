@@ -99,6 +99,7 @@ def main() -> int:
     cloud_env = {"PYTHONPATH": ".", "CREDENTIALS_SECRET": os.getenv("CREDENTIALS_SECRET", LOCAL_TEST_SECRET)}
     results.append(run_command("cloud_tests", ["uv", "run", "--python", "3.13", "--with-requirements", "requirements.txt", "--with-requirements", "requirements-dev.txt", "--with", "pytest", "pytest", "-q"], REPOS["cloud"], cloud_env))
     results.append(run_command("cloud_compile", [sys.executable, "-m", "compileall", "-q", "app", "tests"], REPOS["cloud"]))
+    results.append(run_command("lifecycle_contracts", [sys.executable, "qa/lifecycle_runner.py"], REPOS["cloud"]))
     results.append(contract_check())
     results.extend(public_check(name, url) for name, url in PUBLIC.items())
     report = {"ok": all(item.ok for item in results), "results": [asdict(item) for item in results]}
