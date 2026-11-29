@@ -269,12 +269,26 @@ def request_trip(payload: TripRequest, request: Request, cur=Depends(get_cursor_
     if origin.casefold() == destination.casefold():
         raise HTTPException(status_code=422, detail="El origen y el destino deben ser distintos")
     try:
-        coordinates = resolve_trip_coordinates(origin, destination)
+        coordinate_values = (
+            payload.origin_latitude,
+            payload.origin_longitude,
+            payload.destination_latitude,
+            payload.destination_longitude,
+        )
+        if all(value is not None for value in coordinate_values):
+            coordinates = {
+                "origen_latitude": payload.origin_latitude,
+                "origen_longitude": payload.origin_longitude,
+                "destino_latitude": payload.destination_latitude,
+                "destino_longitude": payload.destination_longitude,
+            }
+        else:
+            coordinates = resolve_trip_coordinates(origin, destination)
         tracking_token = secrets.token_urlsafe(32)
         financials = commercial_fare(payload.fare, service_type_id=str(payload.service_type_id))
     except Exception as exc:
         log.exception("[TRIP REQUEST] Error preparando viaje")
-        raise HTTPException(status_code=500, detail=f"preparación: {type(exc).__name__}: {str(exc)[:240]}") from exc
+        raise HTTPException(status_code=500, detail="No se pudo preparar el viaje") from exc
     passenger_identity = (payload.whatsapp_user or "").strip()
     conversation_id = f"web-{tracking_token}"
     # La app de conductores crea pedidos operativos desde la web; no tiene
@@ -310,7 +324,7 @@ def request_trip(payload: TripRequest, request: Request, cur=Depends(get_cursor_
         )
     except Exception as exc:
         log.exception("[TRIP REQUEST] Error creando viaje desde dashboard")
-        raise HTTPException(status_code=500, detail=f"guardado: {type(exc).__name__}: {str(exc)[:240]}") from exc
+        raise HTTPException(status_code=500, detail="No se pudo registrar el viaje en la base operativa") from exc
     passenger_url = os.getenv("PASSENGER_APP_URL", "https://livre-pasajeros-production.up.railway.app")
     tracking_url = f"{passenger_url.rstrip('/')}?token={quote(tracking_token)}"
     return TripRequestResponse(

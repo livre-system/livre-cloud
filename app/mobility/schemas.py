@@ -57,6 +57,10 @@ class TripRequest(BaseModel):
     fare: Decimal = Field(gt=0)
     service_type_id: int | None = Field(default=None, ge=1)
     activity_type: Literal["real", "test"] = "real"
+    origin_latitude: float | None = None
+    origin_longitude: float | None = None
+    destination_latitude: float | None = None
+    destination_longitude: float | None = None
 
 
 class TripRequestResponse(BaseModel):
