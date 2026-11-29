@@ -556,8 +556,8 @@ def _save_whatsapp_quote(
         cur.execute(
             """
             INSERT INTO livi_whatsapp_quotes
-                (quote_id, conversation_id, whatsapp_user, whatsapp_phone, passenger_name, source, origen, destino, options)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)
+                (quote_id, conversation_id, whatsapp_user, whatsapp_phone, passenger_name, source, origen, destino, options, expires_at)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, NOW() + INTERVAL '2 hours')
             """,
             (quote_id, conversation_id, whatsapp_user, whatsapp_phone or "", passenger_name or "", source, origen, destino, json.dumps(options)),
         )
@@ -601,7 +601,7 @@ def _get_whatsapp_quote(quote_id: str | None, conversation_id: str, whatsapp_use
                 SELECT quote_id, origen, destino, options, passenger_name
                 FROM livi_whatsapp_quotes
                 WHERE quote_id = %s
-                  AND source = %s AND consumed_at IS NULL AND expires_at > NOW()
+                  AND source = %s AND consumed_at IS NULL AND created_at > NOW() - INTERVAL '2 hours'
                 FOR UPDATE
                 """,
                 (quote_id, source),
@@ -614,7 +614,7 @@ def _get_whatsapp_quote(quote_id: str | None, conversation_id: str, whatsapp_use
             SELECT quote_id, origen, destino, options, passenger_name
             FROM livi_whatsapp_quotes
             WHERE conversation_id = %s
-              AND source = %s AND consumed_at IS NULL AND expires_at > NOW()
+              AND source = %s AND consumed_at IS NULL AND created_at > NOW() - INTERVAL '2 hours'
               AND origen <> '__identity__' AND destino <> '__identity__'
             ORDER BY created_at DESC
             LIMIT 1
@@ -632,7 +632,7 @@ def _get_whatsapp_quote(quote_id: str | None, conversation_id: str, whatsapp_use
             SELECT quote_id, origen, destino, options, passenger_name
             FROM livi_whatsapp_quotes
             WHERE whatsapp_user = %s
-              AND source = %s AND consumed_at IS NULL AND expires_at > NOW()
+              AND source = %s AND consumed_at IS NULL AND created_at > NOW() - INTERVAL '2 hours'
               AND origen <> '__identity__' AND destino <> '__identity__'
             ORDER BY created_at DESC
             LIMIT 1
