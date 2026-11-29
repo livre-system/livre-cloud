@@ -65,6 +65,7 @@ class TripRequest(BaseModel):
     origin_longitude: float | None = None
     destination_latitude: float | None = None
     destination_longitude: float | None = None
+    scheduled_at: datetime | None = None
 
 
 class TripRequestResponse(BaseModel):

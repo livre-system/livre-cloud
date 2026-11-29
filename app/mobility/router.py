@@ -315,7 +315,8 @@ def request_trip(payload: TripRequest, request: Request, cur=Depends(get_cursor_
             service_type_name=None,
             activity_type=payload.activity_type,
             source="web",
-            status="searching",
+            status="scheduled" if payload.scheduled_at and payload.scheduled_at > datetime.now(payload.scheduled_at.tzinfo) else "searching",
+            scheduled_at=payload.scheduled_at,
             coordinates={
                 "origen_latitude": coordinates["origen_latitude"],
                 "origen_longitude": coordinates["origen_longitude"],
@@ -333,7 +334,7 @@ def request_trip(payload: TripRequest, request: Request, cur=Depends(get_cursor_
         trip_id=trip_id,
         tracking_token=tracking_token,
         tracking_url=tracking_url,
-        status="searching",
+        status="scheduled" if payload.scheduled_at and payload.scheduled_at > datetime.now(payload.scheduled_at.tzinfo) else "searching",
         message="Pedido recibido y enviado a los conductores Livre disponibles.",
         fare=float(financials["final_fare"]),
     )
