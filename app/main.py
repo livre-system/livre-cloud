@@ -84,7 +84,7 @@ app.add_middleware(
     allow_origin_regex=r"https://livre-conductor(?:-[a-z0-9-]+)?\.vercel\.app",
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Accept", "Authorization", "Content-Type", "Origin", "X-Requested-With"],
+    allow_headers=["Accept", "Authorization", "Content-Type", "Origin", "X-Requested-With", "X-Device-ID"],
     expose_headers=["Content-Length", "Content-Type"],
 )
 
