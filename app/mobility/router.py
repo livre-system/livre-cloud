@@ -306,7 +306,7 @@ def request_trip(payload: TripRequest, request: Request, cur=Depends(get_cursor_
         )
     except Exception as exc:
         log.exception("[TRIP REQUEST] Error creando viaje desde dashboard")
-        raise HTTPException(status_code=500, detail="No se pudo registrar el viaje en la base operativa") from exc
+        raise HTTPException(status_code=500, detail=f"No se pudo registrar el viaje: {type(exc).__name__}: {str(exc)[:240]}") from exc
     passenger_url = os.getenv("PASSENGER_APP_URL", "https://livre-pasajeros-production.up.railway.app")
     tracking_url = f"{passenger_url.rstrip('/')}?token={quote(tracking_token)}"
     return TripRequestResponse(
