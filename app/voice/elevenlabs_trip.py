@@ -34,8 +34,9 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 import httpx
-from fastapi import APIRouter, Request, HTTPException
+from fastapi import APIRouter, Request, HTTPException, Header
 from app.core.database import get_cursor
+from app.core.operational_events import record_trip_event
 from app.mobility.coordinates import resolve_trip_coordinates
 from app.integrations.google_maps import geocode_address, route_distance_km
 from app.integrations.historical_quote import (
@@ -1518,7 +1519,13 @@ async def elevenlabs_cancel(request: Request):
     Sólo acepta llamadas firmadas por el webhook/tool configurado.
     """
     try:
-        body = await request.json()
+        raw_body = await request.body()
+        signature = request.headers.get("elevenlabs-signature", "")
+        if ELEVENLABS_WEBHOOK_SECRET and not _verify_elevenlabs_signature(raw_body, signature):
+            raise HTTPException(status_code=401, detail="Firma de ElevenLabs inválida")
+        body = json.loads(raw_body.decode("utf-8"))
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=400, detail="JSON inválido") from exc
 
@@ -1541,14 +1548,50 @@ async def elevenlabs_cancel(request: Request):
     if not whatsapp_user:
         return {"result": "No pude identificar el número de WhatsApp del pasajero."}
 
-    trip = _get_latest_active_trip(whatsapp_user)
-    if not trip:
-        return {"result": "No encontré un viaje activo para cancelar."}
-
     with get_cursor() as cur:
+        if conversation_id:
+            cur.execute(
+                """SELECT * FROM livi_trips
+                   WHERE conversation_id = %s
+                     AND status IN ('pending', 'searching', 'scheduled', 'assigned', 'arriving', 'in_progress', 'conflict')
+                   ORDER BY created_at DESC LIMIT 1""",
+                [conversation_id],
+            )
+            trip = cur.fetchone()
+        else:
+            trip = None
+        if not trip:
+            cur.execute(
+                """SELECT * FROM livi_trips
+                   WHERE whatsapp_user = %s
+                     AND status IN ('pending', 'searching', 'scheduled', 'assigned', 'arriving', 'in_progress', 'conflict')
+                   ORDER BY created_at DESC LIMIT 1""",
+                [whatsapp_user],
+            )
+            trip = cur.fetchone()
+        if not trip:
+            return {"result": "No encontré un viaje activo para cancelar."}
+        previous_status = trip["status"]
         cur.execute(
-            "UPDATE livi_trips SET status='cancelled', conflict_reason=%s, updated_at=NOW() WHERE id=%s",
+            """UPDATE livi_trips
+               SET status='cancelled', conflict_reason=%s, updated_at=NOW()
+             WHERE id=%s
+               AND status IN ('pending', 'searching', 'scheduled', 'assigned', 'arriving', 'in_progress', 'conflict')
+             RETURNING id, status, assigned_driver_user_id""",
             [f"cancelled_by_passenger: {reason}", trip["id"]],
+        )
+        cancelled = cur.fetchone()
+        if not cancelled:
+            return {"result": "No encontré un viaje activo para cancelar."}
+        record_trip_event(
+            cur,
+            trip_id=cancelled["id"],
+            actor_user_id=None,
+            actor_role="passenger",
+            event_type="passenger_cancelled",
+            previous_status=previous_status,
+            new_status="cancelled",
+            metadata={"reason": reason, "assigned_driver_user_id": cancelled.get("assigned_driver_user_id")},
         )
     log.info("[ELEVEN CANCEL] cancelled local trip_id=%s", trip["id"])
     if conversation_id:

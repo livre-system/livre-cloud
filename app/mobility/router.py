@@ -387,7 +387,7 @@ def update_trip_location(
 ):
     """Guarda la última ubicación del conductor sin llamar al proveedor externo."""
     gps_limiter.check(client_key(request, f"gps:{user.get('id', 'unknown')}"))
-    _trip_or_404(cur, trip_id)
+    _driver_trip_or_404(cur, trip_id, user)
     cur.execute(
         """
         UPDATE livi_trips
@@ -397,14 +397,19 @@ def update_trip_location(
             tracking_location_visible_at = NOW() + INTERVAL '15 seconds',
             updated_at = NOW()
         WHERE id = %s
+          AND assigned_driver_user_id = %s
+          AND status IN ('assigned', 'arriving', 'in_progress')
         RETURNING id, origen, destino, status, tracking_driver_name, tracking_plate,
                   tracking_vehicle_model, tracking_vehicle_color, tracking_latitude,
                                  tracking_longitude, tracking_location_updated_at, fare, original_fare,
                                  discount_percentage, discount_amount, final_fare, fare_source
         """,
-        (payload.latitude, payload.longitude, trip_id),
+        (payload.latitude, payload.longitude, trip_id, user["id"]),
     )
-    return _public_trip(cur.fetchone())
+    updated = cur.fetchone()
+    if not updated:
+        raise HTTPException(status_code=409, detail="El viaje no está activo para este conductor")
+    return _public_trip(updated)
 
 
 @router.get("/tracking/{tracking_token}", response_model=PassengerTrackingTrip)
@@ -444,7 +449,11 @@ def public_tracking(tracking_token: str, cur=Depends(get_cursor_dep)):
 
 
 @router.post("/admin/force-cancel/{trip_id}")
-def force_cancel_trip(trip_id: int, cur=Depends(get_cursor_dep)):
+def force_cancel_trip(
+    trip_id: int,
+    cur=Depends(get_cursor_dep),
+    user: dict = Depends(_require_crm_operator),
+):
     """Parche de emergencia para liberar viajes colgados."""
     cur.execute("UPDATE livi_trips SET status = 'cancelled', conflict_reason = 'manual_admin_cleanup' WHERE id = %s", (trip_id,))
     return {"status": "ok", "trip_id": trip_id}
@@ -1017,8 +1026,8 @@ def driver_trips(cur=Depends(get_cursor_dep), user: dict = Depends(require_drive
                 AND t.status IN ('scheduled', 'searching')
                 AND t.assigned_driver_user_id IS NULL
                 AND (
-                    t.status = 'scheduled'
-                    OR t.created_at >= NOW() - (%s || ' minutes')::interval
+                    (t.status = 'scheduled' AND t.scheduled_at IS NOT NULL AND t.scheduled_at <= NOW())
+                    OR (t.status = 'searching' AND t.created_at >= NOW() - (%s || ' minutes')::interval)
                 )
                 AND NOT EXISTS (
                     SELECT 1 FROM livre_trip_driver_exclusions excluded
@@ -1030,10 +1039,15 @@ def driver_trips(cur=Depends(get_cursor_dep), user: dict = Depends(require_drive
                 t.assigned_driver_user_id = %s
                 AND t.status IN ('assigned', 'arriving', 'in_progress')
             )
+            OR (
+                t.assigned_driver_user_id = %s
+                AND t.status = 'cancelled'
+                AND t.updated_at >= NOW() - INTERVAL '2 minutes'
+            )
         )
         ORDER BY t.created_at DESC
         """,
-        (user["id"], str(timeout_minutes), user["id"], user["id"]),
+        (user["id"], str(timeout_minutes), user["id"], user["id"], user["id"]),
     )
     return [_driver_trip(row) for row in cur.fetchall()]
 
