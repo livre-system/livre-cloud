@@ -7,3 +7,4 @@ app/memory/*.backup
 __pycache__/
 .venv/
 *.har
+qa/last-suite-report.json
