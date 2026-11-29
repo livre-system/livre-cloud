@@ -291,6 +291,7 @@ def request_trip(payload: TripRequest, request: Request, cur=Depends(get_cursor_
             user_id=None,
             service_type_id=str(payload.service_type_id or "2"),
             fare=payload.fare,
+            original_fare=payload.fare,
             service_type_name=None,
             activity_type=payload.activity_type,
             source="web",
