@@ -10,6 +10,11 @@ Este directorio documenta el entorno aislado para pruebas futuras.
 
 ## Cuando se habilite Docker
 
+```bash
+docker compose -f qa/staging.compose.yml up -d
+set DATABASE_URL=postgresql://livre_staging:livre_staging_local_only@localhost:55432/livre_staging
+```
+
 1. Levantar PostgreSQL aislado.
 2. Configurar `DATABASE_URL` sólo dentro del entorno local.
 3. Ejecutar migraciones.
