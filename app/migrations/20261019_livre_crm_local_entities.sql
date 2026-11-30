@@ -9,7 +9,8 @@ CREATE TABLE IF NOT EXISTS livre_crm_passengers (
     country TEXT NOT NULL DEFAULT 'Argentina',
     raw_payload JSONB NOT NULL DEFAULT '{}'::jsonb,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    source_magiis_id BIGINT
 );
 CREATE INDEX IF NOT EXISTS idx_livre_crm_passengers_search
     ON livre_crm_passengers (lower(last_name), lower(first_name), phone);
@@ -28,7 +29,8 @@ CREATE TABLE IF NOT EXISTS livre_crm_vehicle_owners (
     notes TEXT,
     raw_payload JSONB NOT NULL DEFAULT '{}'::jsonb,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    source_magiis_id BIGINT
 );
 CREATE INDEX IF NOT EXISTS idx_livre_crm_vehicle_owners_search
     ON livre_crm_vehicle_owners (lower(last_name), lower(first_name), phone);
@@ -47,7 +49,8 @@ CREATE TABLE IF NOT EXISTS livre_crm_vehicles (
     image_url TEXT,
     raw_payload JSONB NOT NULL DEFAULT '{}'::jsonb,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    source_magiis_id BIGINT
 );
 CREATE INDEX IF NOT EXISTS idx_livre_crm_vehicles_search
     ON livre_crm_vehicles (lower(plate), lower(brand), lower(model));
