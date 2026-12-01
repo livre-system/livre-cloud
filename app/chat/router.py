@@ -111,10 +111,7 @@ def _direct_operational_reply(query: str) -> str | None:
             if 'últimos' in low or 'ultimos' in low or 'último' in low or 'ultimo' in low:
                 amount = 10 if '10' in low else 5 if '5' in low else 1
                 cur.execute("""
-                    SELECT id, status, passenger_name, whatsapp_user,
-                           CASE WHEN whatsapp_user IS NOT NULL AND whatsapp_user <> '' THEN 'WhatsApp' ELSE 'Dashboard/web' END AS request_source,
-                           origen, destino,
-                           COALESCE(tracking_driver_name, 'sin asignar') AS driver_name, fare, created_at
+                    SELECT id, status, whatsapp_user, origen, destino, created_at
                     FROM livi_trips ORDER BY created_at DESC NULLS LAST, id DESC LIMIT %s
                 """, (amount,))
                 rows = cur.fetchall()
@@ -122,8 +119,8 @@ def _direct_operational_reply(query: str) -> str | None:
                     return 'No hay viajes registrados para esa consulta.'
                 lines = [f"Encontré {len(rows)} viaje(s) registrados:"]
                 for row in rows:
-                    origin = row['request_source']
-                    lines.append(f"- Viaje {row['id']}: {row['status']}; origen del pedido={origin}; pasajero={row['passenger_name'] or 'sin nombre'}; chofer={row['driver_name']}; {row['origen']} → {row['destino']}; fecha={row['created_at']}")
+                    origin = 'WhatsApp' if row['whatsapp_user'] else 'Dashboard/web'
+                    lines.append(f"- Viaje {row['id']}: {row['status']}; origen del pedido={origin}; {row['origen']} → {row['destino']}; fecha={row['created_at']}")
                 return '\n'.join(lines)
             if 'cliente' in low or 'ezequiel' in low or 'fabio' in low or 'perez' in low:
                 search_term = re.sub(r"\b(clientes?|agendados?|datos|tenes|tienes|de|la|los|las)\b", " ", text, flags=re.IGNORECASE).strip()
