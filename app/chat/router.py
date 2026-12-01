@@ -1,5 +1,6 @@
 import re
 import unicodedata
+from decimal import Decimal
 from difflib import SequenceMatcher
 
 from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Form, Request
@@ -21,6 +22,8 @@ from app.chat.models import ChatRequest, SynthesizeRequest
 from app.chat.actions import make_proposal, read_proposal, require_text, require_money
 from app.mobility.router import request_trip, quote_trip
 from app.mobility.schemas import TripRequest, TripQuoteRequest
+from app.integrations.google_maps import geocode_suggestions, route_distance_km
+from app.integrations.historical_quote import historical_options
 import app.chat.repository as repo
 
 router = APIRouter(prefix="/chat", tags=["chat"])
@@ -134,10 +137,100 @@ def _safe_phone(value: str | None) -> str:
     return f"{digits[:2]}{'*' * max(0, len(digits) - 4)}{digits[-2:]}"
 
 
-def _direct_operational_reply(query: str) -> str | None:
+def _extract_quote_addresses(query: str) -> tuple[str, str] | None:
+    text = re.sub(r"\s+", " ", str(query or "")).strip(" ¿?!.\t\n")
+    if not re.search(r"\b(cu[aá]nto|cuanto|cotiz|tarifa|precio)\b", text, re.IGNORECASE):
+        return None
+    match = re.search(
+        r"(?:viaje\s+)?(?:desde|de)\s+(.+?)\s+(?:hasta|a)\s+(.+)$",
+        text,
+        re.IGNORECASE,
+    )
+    if not match:
+        return None
+    origin = match.group(1).strip(" ¿?!.;,\t\n")
+    destination = match.group(2).strip(" ¿?!.;,\t\n")
+    if len(origin) < 3 or len(destination) < 3:
+        return None
+    return origin, destination
+
+
+def _format_money(value) -> str:
+    amount = float(value)
+    if amount.is_integer():
+        return f"${int(amount)}"
+    return f"${amount:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")
+
+
+def _quote_option_fields(option: dict, index: int) -> tuple[str, float | None, str]:
+    service_id = str(option.get("service_type_id") or option.get("transportTypeId") or index)
+    name = option.get("name") or option.get("serviceName") or option.get("productName") or ("Livre Premium" if service_id == "1" else "Livre Ahorro" if service_id == "2" else f"Opción {index}")
+    fare = option.get("fare", option.get("pricePointToPoint", option.get("price")))
+    payment = option.get("payment_label") or ("Efectivo al conductor" if service_id == "1" else "Mercado Pago al solicitar" if service_id == "2" else "forma de pago a confirmar")
+    return str(name), (float(fare) if fare is not None else None), str(payment)
+
+
+def _approximate_quote(origin_text: str, destination_text: str) -> dict | None:
+    origin_candidates = geocode_suggestions(origin_text)
+    destination_candidates = geocode_suggestions(destination_text)
+    if not origin_candidates or not destination_candidates:
+        return None
+    origin = origin_candidates[0]
+    destination = destination_candidates[0]
+    distance_km = route_distance_km(origin, destination)
+    options = [item for item in historical_options(Decimal(str(distance_km))) if str(item.get("transportTypeId")) in {"1", "2"}]
+    return {
+        "origin": origin.get("formatted_address") or origin_text,
+        "destination": destination.get("formatted_address") or destination_text,
+        "distance_km": distance_km,
+        "options": options,
+        "approximate": bool(origin.get("approximate") or destination.get("approximate")),
+    }
+
+
+def _quote_reply_from_query(query: str, request: Request | None = None) -> str | None:
+    addresses = _extract_quote_addresses(query)
+    if not addresses:
+        return None
+    origin_text, destination_text = addresses
+    approximate = False
+    try:
+        quote = quote_trip(TripQuoteRequest(origin=origin_text, destination=destination_text), request)  # pyright: ignore[reportArgumentType]
+    except HTTPException as exc:
+        if exc.status_code not in {400, 409, 422, 502}:
+            raise
+        quote = _approximate_quote(origin_text, destination_text)
+        approximate = True
+    except Exception:
+        quote = _approximate_quote(origin_text, destination_text)
+        approximate = True
+    if not quote:
+        return "No pude cotizar ese viaje porque no pude ubicar una de las direcciones. Revisá calle y altura."
+    options = quote.get("options") or []
+    if not options:
+        return "No pude cotizar ese viaje porque no hay una tarifa disponible para esa ruta."
+    lines = [
+        "Cotización calculada con la tarifa vigente de Livre:",
+        f"{quote.get('origin') or origin_text} → {quote.get('destination') or destination_text}",
+    ]
+    if quote.get("distance_km") is not None:
+        lines.append(f"Distancia estimada: {float(quote['distance_km']):.2f} km")
+    for index, option in enumerate(options, 1):
+        name, fare, payment = _quote_option_fields(option, index)
+        if fare is not None:
+            lines.append(f"- {name}: {_format_money(fare)} ({payment})")
+    if approximate or quote.get("approximate"):
+        lines.append("Nota: es una estimación porque el mapa no confirmó una altura exacta; antes de crear el viaje hay que validar la dirección.")
+    return "\n".join(lines)
+
+
+def _direct_operational_reply(query: str, request: Request | None = None) -> str | None:
     """Respuestas deterministas para preguntas que no deben quedar a criterio del LLM."""
     text = str(query or '').strip()
     low = text.casefold()
+    quote_reply = _quote_reply_from_query(text, request)
+    if quote_reply:
+        return quote_reply
     try:
         with get_cursor() as cur:
             passenger_reply = None
@@ -762,9 +855,9 @@ def chat_stream(body: ChatRequest, user: dict = Depends(require_auth)):
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Error interno del servidor")
 
 @router.get("/verified")
-def verified_operational_query(query: str, user: dict = Depends(require_auth)):
+def verified_operational_query(query: str, request: Request, user: dict = Depends(require_auth)):
     """Consulta canónica para evitar que el LLM invente respuestas operativas."""
-    return {"reply": _direct_operational_reply(query), "source": "livre-cloud"}
+    return {"reply": _direct_operational_reply(query, request), "source": "livre-cloud"}
 
 
 @router.get("/debug/memory")
