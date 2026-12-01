@@ -129,14 +129,14 @@ def _direct_operational_reply(query: str) -> str | None:
                 search_term = re.sub(r"\b(clientes?|agendados?|datos|tenes|tienes|de|la|los|las)\b", " ", text, flags=re.IGNORECASE).strip()
                 term = f"%{search_term or '%'}%"
                 cur.execute("""
-                    SELECT first_name, last_name, phone, whatsapp_user
+                    SELECT first_name, last_name, phone
                     FROM livre_crm_passengers
-                    WHERE first_name ILIKE %s OR last_name ILIKE %s OR phone ILIKE %s OR whatsapp_user ILIKE %s
+                    WHERE first_name ILIKE %s OR last_name ILIKE %s OR phone ILIKE %s
                     ORDER BY id DESC LIMIT 20
-                """, (term, term, term, term))
+                """, (term, term, term))
                 passengers = cur.fetchall()
                 if passengers:
-                    return '\n'.join([f"Encontré {len(passengers)} cliente(s):"] + [f"- {p['first_name']} {p['last_name']}; WhatsApp={p['whatsapp_user'] or p['phone'] or 'sin número'}" for p in passengers])
+                    return '\n'.join([f"Encontré {len(passengers)} cliente(s):"] + [f"- {p['first_name']} {p['last_name']}; teléfono={p['phone'] or 'sin número'}" for p in passengers])
             if 'chofer' in low or 'conductor' in low or 'fabio' in low:
                 search_term = re.sub(r"\b(choferes?|conductores?|datos|tenes|tienes|de|la|los|las|ubicación|ubicacion|actual)\b", " ", text, flags=re.IGNORECASE).strip()
                 term = f"%{search_term or '%'}%"
@@ -631,11 +631,6 @@ def chat_stream(body: ChatRequest, user: dict = Depends(require_auth)):
         import logging
         logging.getLogger(__name__).exception("Error en /chat/stream")
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Error interno del servidor")
-
-
-@router.get("/debug/direct")
-def debug_direct(query: str, user: dict = Depends(require_auth)):
-    return {"reply": _direct_operational_reply(query), "query": query}
 
 
 
