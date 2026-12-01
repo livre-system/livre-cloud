@@ -100,6 +100,76 @@ def _search_memory(user_id: str, query: str, chat_id: str | None = None) -> str:
     return result
 
 
+def _direct_operational_reply(query: str) -> str | None:
+    """Respuestas deterministas para preguntas que no deben quedar a criterio del LLM."""
+    text = str(query or '').strip()
+    low = text.casefold()
+    try:
+        with get_cursor() as cur:
+            if 'clima' in low or 'tiempo' in low and 'empresa' not in low:
+                return 'No tengo una herramienta meteorológica conectada. No voy a inventar el clima.'
+            if 'últimos' in low or 'ultimos' in low or 'último' in low or 'ultimo' in low:
+                amount = 10 if '10' in low else 5 if '5' in low else 1
+                cur.execute("""
+                    SELECT id, status, passenger_name, whatsapp_user, source, origen, destino,
+                           COALESCE(tracking_driver_name, 'sin asignar') AS driver_name, fare, created_at
+                    FROM livi_trips ORDER BY created_at DESC NULLS LAST, id DESC LIMIT %s
+                """, (amount,))
+                rows = cur.fetchall()
+                if not rows:
+                    return 'No hay viajes registrados para esa consulta.'
+                lines = [f"Encontré {len(rows)} viaje(s) registrados:"]
+                for row in rows:
+                    origin = row['source'] or ('WhatsApp' if row['whatsapp_user'] else 'Dashboard/web')
+                    lines.append(f"- Viaje {row['id']}: {row['status']}; origen del pedido={origin}; pasajero={row['passenger_name'] or 'sin nombre'}; chofer={row['driver_name']}; {row['origen']} → {row['destino']}; fecha={row['created_at']}")
+                return '\n'.join(lines)
+            if 'cliente' in low or 'ezequiel' in low or 'fabio' in low or 'perez' in low:
+                search_term = re.sub(r"\b(clientes?|agendados?|datos|tenes|tienes|de|la|los|las)\b", " ", text, flags=re.IGNORECASE).strip()
+                term = f"%{search_term or '%'}%"
+                cur.execute("""
+                    SELECT first_name, last_name, phone, whatsapp_user
+                    FROM livre_crm_passengers
+                    WHERE first_name ILIKE %s OR last_name ILIKE %s OR phone ILIKE %s OR whatsapp_user ILIKE %s
+                    ORDER BY id DESC LIMIT 20
+                """, (term, term, term, term))
+                passengers = cur.fetchall()
+                if passengers:
+                    return '\n'.join([f"Encontré {len(passengers)} cliente(s):"] + [f"- {p['first_name']} {p['last_name']}; WhatsApp={p['whatsapp_user'] or p['phone'] or 'sin número'}" for p in passengers])
+            if 'chofer' in low or 'conductor' in low or 'fabio' in low:
+                search_term = re.sub(r"\b(choferes?|conductores?|datos|tenes|tienes|de|la|los|las|ubicación|ubicacion|actual)\b", " ", text, flags=re.IGNORECASE).strip()
+                term = f"%{search_term or '%'}%"
+                cur.execute("""
+                    SELECT u.name, u.username, a.operational_status, a.current_latitude, a.current_longitude, a.location_updated_at
+                    FROM livre_driver_accounts a JOIN livre_users u ON u.id = a.user_id
+                    WHERE u.name ILIKE %s OR u.username ILIKE %s
+                    ORDER BY u.name LIMIT 50
+                """, (term, term))
+                drivers = cur.fetchall()
+                if drivers:
+                    return '\n'.join([f"Encontré {len(drivers)} chofer(es):"] + [f"- {d['name'] or d['username']}; estado={d['operational_status']}; GPS={'actual' if d['location_updated_at'] else 'sin registro'}; última ubicación={d['location_updated_at'] or '—'}" for d in drivers])
+            if 'vehículo' in low or 'vehiculos' in low or 'vehículos' in low:
+                cur.execute("""
+                    SELECT plate, brand, model, year, color, vehicle_type
+                    FROM livre_crm_vehicles ORDER BY id DESC LIMIT 100
+                """)
+                vehicles = cur.fetchall()
+                if vehicles:
+                    return '\n'.join([f"Encontré {len(vehicles)} vehículo(s):"] + [f"- {v['plate']}; {v['brand'] or '—'} {v['model'] or '—'}; año={v['year'] or '—'}; color={v['color'] or '—'}" for v in vehicles])
+            if 'datos de la empresa' in low or 'empresa' in low and ('número' in low or 'numeros' in low or 'datos' in low):
+                cur.execute("SELECT COUNT(*) AS total FROM livi_trips")
+                trips = cur.fetchone()['total']
+                cur.execute("SELECT COUNT(*) AS total FROM livre_driver_accounts WHERE active = TRUE")
+                drivers = cur.fetchone()['total']
+                cur.execute("SELECT COUNT(*) AS total FROM livre_crm_passengers")
+                passengers = cur.fetchone()['total']
+                cur.execute("SELECT COUNT(*) AS total FROM livre_crm_vehicles")
+                vehicles = cur.fetchone()['total']
+                return f"Datos reales disponibles: {trips} viajes registrados, {drivers} cuentas de chofer activas, {passengers} clientes CRM y {vehicles} vehículos CRM. No tengo balances financieros si no están registrados en una fuente contable conectada."
+    except Exception:
+        return None
+    return None
+
+
 def _deterministic_reply(query: str) -> str | None:
     text = str(query or '').strip().casefold()
     if "viaje" in text and any(token in text for token in ("crear", "podes", "podés", "puede", "podría")):
@@ -442,7 +512,7 @@ def chat(body: ChatRequest, user: dict = Depends(require_auth)):
         ]
         logging.getLogger(__name__).info("[CHAT DEBUG] prompt_chars=%d message_chars=%d messages=%d provider=%s", len(system_prompt), sum(len(m["content"]) for m in chat_messages), len(chat_messages), body.provider)
         messages = [{"role": "system", "content": system_prompt}] + chat_messages
-        deterministic = _deterministic_reply(query)
+        deterministic = _direct_operational_reply(query) or _deterministic_reply(query)
         if deterministic:
             reply = deterministic
         else:
@@ -502,7 +572,7 @@ def chat_stream(body: ChatRequest, user: dict = Depends(require_auth)):
         ]
         logging.getLogger(__name__).info("[CHAT DEBUG] prompt_chars=%d message_chars=%d messages=%d provider=%s", len(system_prompt), sum(len(m["content"]) for m in chat_messages), len(chat_messages), body.provider)
         messages = [{"role": "system", "content": system_prompt}] + chat_messages
-        deterministic = _deterministic_reply(query)
+        deterministic = _direct_operational_reply(query) or _deterministic_reply(query)
         llm = None if deterministic else get_llm_provider(body.provider)
 
         full_reply = []
