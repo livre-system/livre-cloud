@@ -407,6 +407,41 @@ def _direct_operational_reply(query: str, request: Request | None = None, chat_i
             person_reply = _person_operational_reply(text, low, cur, chat_id=chat_id)
             if person_reply:
                 return person_reply
+            if re.search(r"\b(viaje|trip)\s*#?\s*\d+\b", low) and any(token in low for token in ("qué pasó", "que paso", "historial", "timeline", "línea temporal", "linea temporal", "detalle")):
+                match = re.search(r"\b(?:viaje|trip)\s*#?\s*(\d+)\b", low)
+                trip_id = int(match.group(1)) if match else None
+                cur.execute("""
+                    SELECT id, status, passenger_name, whatsapp_user, whatsapp_user_id, conversation_id,
+                           origen, destino, created_at, updated_at, cancellation_reason,
+                           fare, tracking_message_status, tracking_message_sent_at
+                    FROM livi_trips WHERE id = %s
+                """, (trip_id,))
+                trip = cur.fetchone()
+                if not trip:
+                    return f"No encontré el viaje {trip_id}."
+                cur.execute("""
+                    SELECT actor_role, event_type, previous_status, new_status, created_at, metadata
+                    FROM livre_trip_audit_events WHERE trip_id = %s
+                    ORDER BY created_at ASC, id ASC LIMIT 200
+                """, (trip_id,))
+                events = cur.fetchall()
+                cur.execute("""
+                    SELECT channel, sender_role, body, created_at
+                    FROM livre_trip_messages WHERE trip_id = %s
+                    ORDER BY created_at ASC, id ASC LIMIT 200
+                """, (trip_id,))
+                messages = cur.fetchall()
+                phone = _safe_phone(trip.get('whatsapp_user') or trip.get('whatsapp_user_id'))
+                lines = [
+                    f"Viaje {trip_id}: estado={trip['status']}; canal={'WhatsApp' if phone != '—' else 'Dashboard/web'}; número={phone}; conversación={trip['conversation_id'] or '—'}",
+                    f"Ruta: {trip['origen']} → {trip['destino']}; tarifa={trip['fare'] or '—'}; creado={trip['created_at']}; actualizado={trip['updated_at']}",
+                    f"Tracking: {trip['tracking_message_status'] or 'no registrado'}; enviado={trip['tracking_message_sent_at'] or 'no'}; motivo de cancelación={trip['cancellation_reason'] or 'no registrado'}",
+                    f"Eventos registrados ({len(events)}):",
+                ]
+                lines.extend(f"- {event['created_at']}: {event['event_type']}; {event['previous_status'] or '—'} → {event['new_status'] or '—'}; actor={event['actor_role'] or '—'}; detalle={event['metadata'] or {}}" for event in events)
+                lines.append(f"Mensajes registrados ({len(messages)}):")
+                lines.extend(f"- {message['created_at']}: canal={message['channel']}; emisor={message['sender_role']}; {str(message['body'] or '')[:500]}" for message in messages)
+                return "\n".join(lines)
             if any(term in low for term in ("cancelación", "cancelacion", "cancelaciones", "cancelled", "canceled")):
                 whatsapp_only = any(term in low for term in ("whatsapp", "número", "numero", "números", "numeros"))
                 cur.execute("""
