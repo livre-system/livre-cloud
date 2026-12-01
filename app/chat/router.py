@@ -155,7 +155,8 @@ def _direct_operational_reply(query: str) -> str | None:
                     driver_where = "u.name ILIKE %s OR u.username ILIKE %s"
                     driver_params = [term, term]
                 cur.execute(f"""
-                    SELECT u.name, u.username, a.operational_status, a.current_latitude, a.current_longitude, a.location_updated_at
+                    SELECT u.name, u.username, a.operational_status, a.current_latitude, a.current_longitude, a.location_updated_at,
+                           (a.location_updated_at >= NOW() - INTERVAL '2 minutes') AS location_fresh
                     FROM livre_driver_accounts a JOIN livre_users u ON u.id = a.user_id
                     WHERE {driver_where}
                     ORDER BY u.name LIMIT 50
@@ -171,7 +172,7 @@ def _direct_operational_reply(query: str) -> str | None:
                     """, ([f"%{word}%" for word in search_words],))
                     drivers = [{"name": row["name"], "username": None, "operational_status": "registrado en viajes", "location_updated_at": None} for row in cur.fetchall()]
                 if drivers:
-                    return '\n'.join([f"Encontré {len(drivers)} chofer(es):"] + [f"- {d['name'] or d['username']}; estado={d['operational_status']}; GPS={'actual' if d['location_updated_at'] else 'sin registro'}; última ubicación={d['location_updated_at'] or '—'}" for d in drivers])
+                    return '\n'.join([f"Encontré {len(drivers)} chofer(es):"] + [f"- {d['name'] or d['username']}; estado={d['operational_status']}; GPS={'actual' if d.get('location_fresh') else 'última ubicación conocida'}; última ubicación={d['location_updated_at'] or '—'}" for d in drivers])
             if 'vehículo' in low or 'vehiculos' in low or 'vehículos' in low:
                 model_term = re.search(r"modelo\s+([\w-]+)", text, re.IGNORECASE)
                 term = f"%{model_term.group(1) if model_term else ''}%"
