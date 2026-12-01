@@ -246,6 +246,130 @@ def _quote_reply_from_query(query: str, request: Request | None = None) -> str |
     return "\n".join(lines)
 
 
+def _person_search_words(query: str) -> list[str]:
+    stopwords = {
+        "que", "qué", "quien", "quién", "cual", "cuál", "fue", "es", "era",
+        "viaje", "viajes", "hizo", "hacer", "historial", "ultimo", "último", "ultimos", "últimos",
+        "chofer", "choferes", "conductor", "conductores", "cliente", "clientes", "registrado", "registrada",
+        "datos", "tenes", "tienes", "tiene", "de", "del", "la", "las", "el", "los", "su", "sus",
+        "estado", "ubicacion", "ubicación", "actual", "por", "favor", "decime", "dime", "me",
+    }
+    return [token for token in _name_tokens(query) if token not in {_name_tokens(word)[0] if _name_tokens(word) else word for word in stopwords} and not token.isdigit() and len(token) > 1]
+
+
+def _is_person_operational_query(low: str) -> bool:
+    return any(token in low for token in ("quien", "quién", "chofer", "conductor", "cliente", "viaje", "viajes", "historial", "último", "ultimo"))
+
+
+def _person_operational_reply(text: str, low: str, cur) -> str | None:
+    if not _is_person_operational_query(low):
+        return None
+    words = _person_search_words(text)
+    if not words:
+        return None
+    if any(word in {"hoy", "ultimos", "ultimas", "últimos", "últimas"} for word in words):
+        return None
+    wanted = " ".join(words)
+    wants_trips = any(token in low for token in ("viaje", "viajes", "historial", "hizo", "último", "ultimo"))
+    wants_last = "último" in low or "ultimo" in low
+
+    passenger_where = " AND ".join(["(first_name ILIKE %s OR last_name ILIKE %s OR phone ILIKE %s OR COALESCE(whatsapp_user, '') ILIKE %s)"] * len(words))
+    passenger_params = [value for word in words for value in (f"%{word}%", f"%{word}%", f"%{word}%", f"%{word}%")]
+    cur.execute(f"""
+        SELECT id, first_name, last_name, phone, whatsapp_user
+        FROM livre_crm_passengers
+        WHERE {passenger_where}
+        ORDER BY id DESC LIMIT 20
+    """, passenger_params)
+    passengers = cur.fetchall()
+    if not passengers and len(words) >= 2:
+        cur.execute("""
+            SELECT id, first_name, last_name, phone, whatsapp_user
+            FROM livre_crm_passengers
+            WHERE first_name ILIKE %s OR last_name ILIKE %s
+            ORDER BY id DESC LIMIT 200
+        """, (f"%{words[0]}%", f"%{words[0]}%"))
+        passengers = [row for row in cur.fetchall() if _fuzzy_name_match(wanted, f"{row['first_name']} {row['last_name']}")]
+
+    driver_where = " AND ".join(["(u.name ILIKE %s OR u.username ILIKE %s)"] * len(words))
+    driver_params = [value for word in words for value in (f"%{word}%", f"%{word}%")]
+    cur.execute(f"""
+        SELECT a.user_id, u.name, u.username, a.operational_status,
+               a.location_updated_at,
+               (a.location_updated_at >= NOW() - INTERVAL '2 minutes') AS location_fresh
+        FROM livre_driver_accounts a JOIN livre_users u ON u.id = a.user_id
+        WHERE {driver_where}
+        ORDER BY u.name LIMIT 50
+    """, driver_params)
+    drivers = cur.fetchall()
+    if not drivers and len(words) >= 2:
+        cur.execute("""
+            SELECT a.user_id, u.name, u.username, a.operational_status,
+                   a.location_updated_at,
+                   (a.location_updated_at >= NOW() - INTERVAL '2 minutes') AS location_fresh
+            FROM livre_driver_accounts a JOIN livre_users u ON u.id = a.user_id
+            WHERE a.active = TRUE AND (u.name ILIKE %s OR u.username ILIKE %s)
+            ORDER BY u.name LIMIT 200
+        """, (f"%{words[0]}%", f"%{words[0]}%"))
+        drivers = [row for row in cur.fetchall() if _fuzzy_name_match(wanted, row["name"] or row["username"])]
+
+    driver_ids = [row["user_id"] for row in drivers if row.get("user_id")]
+    identity_digits = [re.sub(r"\D", "", str(row.get("whatsapp_user") or row.get("phone") or "")) for row in passengers]
+    identity_digits = [digits for digits in identity_digits if digits]
+    trip_params = []
+    token_clauses = []
+    for word in words:
+        token_clauses.append("(COALESCE(t.passenger_name, '') ILIKE %s OR COALESCE(t.whatsapp_user, '') ILIKE %s OR COALESCE(t.whatsapp_phone, '') ILIKE %s OR COALESCE(t.tracking_driver_name, '') ILIKE %s OR COALESCE(du.name, '') ILIKE %s)")
+        trip_params.extend([f"%{word}%"] * 5)
+    extra_clauses = []
+    if driver_ids:
+        extra_clauses.append("t.assigned_driver_user_id = ANY(%s)")
+        trip_params.append(driver_ids)
+    if identity_digits:
+        extra_clauses.append("regexp_replace(COALESCE(t.whatsapp_user, t.whatsapp_phone, ''), '[^0-9]', '', 'g') = ANY(%s)")
+        trip_params.append(identity_digits)
+    where = " AND ".join(token_clauses)
+    if extra_clauses:
+        where = f"({where}) OR " + " OR ".join(extra_clauses)
+    limit = 1 if wants_last else 5
+    cur.execute(f"""
+        SELECT t.id, t.status, t.passenger_name, t.whatsapp_user, t.origen, t.destino,
+               COALESCE(du.name, t.tracking_driver_name) AS driver_name,
+               t.fare, t.tracking_message_status, t.tracking_message_sent_at, t.created_at, t.updated_at
+        FROM livi_trips t
+        LEFT JOIN livre_users du ON du.id = t.assigned_driver_user_id
+        WHERE {where}
+        ORDER BY t.created_at DESC NULLS LAST, t.id DESC
+        LIMIT %s
+    """, [*trip_params, limit])
+    trips = cur.fetchall()
+
+    if not passengers and not drivers and not trips:
+        return f"No encontré registros para {' '.join(words)} después de revisar clientes, choferes y viajes."
+
+    lines = []
+    if passengers:
+        lines.append(f"Cliente registrado ({len(passengers)}):")
+        lines.extend(f"- {p['first_name']} {p['last_name']}; teléfono={_safe_phone(p.get('phone'))}" for p in passengers)
+    if drivers:
+        lines.append(f"Chofer registrado ({len(drivers)}):")
+        lines.extend(f"- {d['name'] or d['username']}; estado={d['operational_status']}; GPS={'actual' if d.get('location_fresh') else 'última ubicación conocida'}; última ubicación={d['location_updated_at'] or '—'}" for d in drivers)
+    if trips and (wants_trips or not lines):
+        lines.append(("Último viaje relacionado:" if wants_last else f"Viajes relacionados ({len(trips)}):"))
+        for trip in trips:
+            channel = "WhatsApp" if trip.get("whatsapp_user") else "Dashboard/web"
+            lines.append(
+                f"- Viaje {trip['id']}: {trip['status']}; canal={channel}; "
+                f"pasajero={trip['passenger_name'] or '—'}; chofer={trip['driver_name'] or 'sin asignar'}; "
+                f"{trip['origen']} → {trip['destino']}; tarifa={trip['fare'] or '—'}; "
+                f"tracking={trip['tracking_message_status'] or '—'}; fecha={trip['created_at']}"
+            )
+    elif trips:
+        trip = trips[0]
+        lines.append(f"Último viaje relacionado: Viaje {trip['id']} ({trip['status']}), {trip['origen']} → {trip['destino']}, fecha={trip['created_at']}.")
+    return "\n".join(lines)
+
+
 def _direct_operational_reply(query: str, request: Request | None = None) -> str | None:
     """Respuestas deterministas para preguntas que no deben quedar a criterio del LLM."""
     text = str(query or '').strip()
@@ -258,6 +382,9 @@ def _direct_operational_reply(query: str, request: Request | None = None) -> str
             passenger_reply = None
             if 'clima' in low or 'tiempo' in low and 'empresa' not in low:
                 return 'No tengo una herramienta meteorológica conectada. No voy a inventar el clima.'
+            person_reply = _person_operational_reply(text, low, cur)
+            if person_reply:
+                return person_reply
             if 'hoy' in low and ('viaje' in low or 'viajes' in low):
                 cur.execute("""
                     SELECT id, status, whatsapp_user, origen, destino, created_at
