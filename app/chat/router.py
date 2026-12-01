@@ -422,6 +422,19 @@ def _get_fallback_provider(provider_name: str):
 
 # ── Acciones de LIVI ──────────────────────────────────────────────────────────
 
+@router.delete("/all")
+def delete_all_chats(user: dict = Depends(require_auth)):
+    with get_cursor() as cur:
+        cur.execute("""
+            DELETE FROM memory_rows WHERE document_id IN (
+                SELECT id FROM memory_documents WHERE user_id = %s AND chat_id IS NOT NULL
+            )
+        """, (user["id"],))
+        cur.execute("DELETE FROM memory_documents WHERE user_id = %s AND chat_id IS NOT NULL", (user["id"],))
+    deleted = repo.delete_all_chats(user["id"])
+    return {"ok": True, "deleted": deleted}
+
+
 @router.post("/actions/preview")
 def livi_action_preview(body: LiviActionPreview, request: Request, user: dict = Depends(require_auth)):
     if body.action_type != "create_trip":

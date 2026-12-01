@@ -107,6 +107,16 @@ def delete_chat(chat_id: str, user_id: str):
         conn.commit()
 
 
+def delete_all_chats(user_id: str) -> int:
+    with _conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT chat_id FROM chats WHERE user_id = %s", (user_id,))
+            count = cur.rowcount
+            cur.execute("DELETE FROM chats WHERE user_id = %s", (user_id,))
+        conn.commit()
+    return count
+
+
 # ── Messages ─────────────────────────────────────────────────────────────────
 
 def save_message(chat_id: str, role: str, content: str):
