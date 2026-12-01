@@ -17,8 +17,8 @@ from app.core.database import get_cursor, get_cursor_dep
 from app.core.encryption import decrypt
 from app.chat.models import ChatRequest, SynthesizeRequest
 from app.chat.actions import make_proposal, read_proposal, require_text, require_money
-from app.mobility.router import request_trip
-from app.mobility.schemas import TripRequest
+from app.mobility.router import request_trip, quote_trip
+from app.mobility.schemas import TripRequest, TripQuoteRequest
 import app.chat.repository as repo
 
 router = APIRouter(prefix="/chat", tags=["chat"])
@@ -110,6 +110,7 @@ def _get_operational_context(query: str = "") -> str:
     matched_passengers = []
     detail_events = []
     detail_messages = []
+    anomalies = []
     search_text = ""
     try:
         with get_cursor() as cur:
@@ -180,6 +181,14 @@ def _get_operational_context(query: str = "") -> str:
                 LIMIT 40
             """)
             trip_messages = cur.fetchall()
+            cur.execute("""
+                SELECT id, status, passenger_name, assigned_driver_user_id, tracking_message_status, updated_at
+                FROM livi_trips
+                WHERE status IN ('assigned', 'arriving', 'in_progress')
+                  AND updated_at < NOW() - INTERVAL '15 minutes'
+                ORDER BY updated_at ASC LIMIT 40
+            """)
+            anomalies = cur.fetchall()
             matched_trips = []
             matched_drivers = []
             matched_passengers = []
@@ -237,6 +246,10 @@ def _get_operational_context(query: str = "") -> str:
         lines.extend(f"- viaje={event['trip_id']}; evento={event['event_type']}; actor={event['actor_role'] or '—'}; estado={event['new_status'] or '—'}; fecha={event['created_at']}; detalle={event['metadata'] or {}}" for event in audit_events)
         lines.append("Mensajes recientes de viajes:")
         lines.extend(f"- viaje={message['trip_id']}; canal={message['channel']}; emisor={message['sender_role']}; fecha={message['created_at']}; texto={str(message['body'] or '')[:500]}" for message in trip_messages)
+        lines.append("Posibles alertas operativas:")
+        lines.extend(f"- viaje={item['id']}; estado={item['status']}; pasajero={item['passenger_name'] or '—'}; asignado={item['assigned_driver_user_id'] or 'no'}; tracking={item['tracking_message_status'] or '—'}; última actualización={item['updated_at']}" for item in anomalies)
+        if not anomalies:
+            lines.append("- sin viajes operativos estancados detectados en la ventana de 15 minutos")
         if search_text:
             lines.append(f"Resultados específicos para la consulta: {search_text}")
             lines.extend(f"- viaje={trip['id']}; estado={trip['status']}; pasajero={trip['passenger_name'] or '—'}; whatsapp={trip['whatsapp_user'] or '—'}; origen={trip['origen']}; destino={trip['destino']}; chofer={trip['driver_name'] or 'sin asignar'}; tarifa={trip['fare'] or '—'}; tracking={trip['tracking_message_status'] or '—'}; tracking_enviado={trip['tracking_message_sent_at'] or 'no'}" for trip in matched_trips)
@@ -299,13 +312,17 @@ def _get_fallback_provider(provider_name: str):
 # ── Acciones de LIVI ──────────────────────────────────────────────────────────
 
 @router.post("/actions/preview")
-def livi_action_preview(body: LiviActionPreview, user: dict = Depends(require_auth)):
+def livi_action_preview(body: LiviActionPreview, request: Request, user: dict = Depends(require_auth)):
     if body.action_type != "create_trip":
         raise HTTPException(status_code=422, detail="Acción no soportada")
     payload = dict(body.payload)
     origin = require_text(payload, "origin", 3, 240)
     destination = require_text(payload, "destination", 3, 240)
     passenger = require_text(payload, "passenger", 2, 120)
+    if payload.get("fare") in {None, ""}:
+        quote = quote_trip(TripQuoteRequest(origin=origin, destination=destination), request)
+        payload["fare"] = quote["fare"]
+        payload["service_type_id"] = payload.get("service_type_id") or quote["service_type_id"]
     fare = require_money(payload)
     normalized = {
         "origin": origin,
