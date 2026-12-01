@@ -384,6 +384,45 @@ def _person_operational_reply(text: str, low: str, cur, chat_id: str | None = No
     return "\n".join(lines)
 
 
+def _livi_health_reply(query: str) -> str | None:
+    low = str(query or '').casefold()
+    if not any(term in low for term in ("inconsistencias", "inconsistencia", "salud de livi", "salud de la livi", "qué no cierra", "que no cierra", "alertas operativas")):
+        return None
+    findings: list[str] = []
+    with get_cursor() as cur:
+        cur.execute("""
+            SELECT id FROM livi_trips t
+            WHERE t.status IN ('cancelled', 'canceled')
+              AND EXISTS (SELECT 1 FROM livre_trip_messages m WHERE m.trip_id=t.id AND m.created_at > t.updated_at)
+            ORDER BY t.updated_at DESC LIMIT 20
+        """)
+        findings.extend(f"- Viaje {r['id']}: cancelado pero tiene mensajes posteriores." for r in cur.fetchall())
+        cur.execute("""
+            SELECT t.id FROM livi_trips t
+            WHERE t.status IN ('completed', 'cancelled', 'canceled')
+              AND NOT EXISTS (SELECT 1 FROM livre_trip_audit_events e WHERE e.trip_id=t.id)
+            ORDER BY t.updated_at DESC LIMIT 20
+        """)
+        findings.extend(f"- Viaje {r['id']}: estado terminal sin eventos auditables." for r in cur.fetchall())
+        cur.execute("""
+            SELECT id FROM livi_trips
+            WHERE COALESCE(whatsapp_user, whatsapp_user_id, '') <> ''
+              AND (conversation_id IS NULL OR conversation_id = '')
+            ORDER BY updated_at DESC LIMIT 20
+        """)
+        findings.extend(f"- Viaje {r['id']}: tiene identidad WhatsApp pero no conversation_id." for r in cur.fetchall())
+        cur.execute("""
+            SELECT q.quote_id FROM livi_whatsapp_quotes q
+            LEFT JOIN livi_trips t ON t.quote_id=q.quote_id
+            WHERE q.expires_at < NOW() AND t.id IS NOT NULL AND t.status IN ('confirmed','assigned','completed')
+            ORDER BY q.expires_at DESC LIMIT 20
+        """)
+        findings.extend(f"- Cotización {r['quote_id']}: vencida pero asociada a un viaje activo o terminado." for r in cur.fetchall())
+    if not findings:
+        return "Salud de Livi: no detecté inconsistencias en las reglas auditadas."
+    return f"Salud de Livi: detecté {len(findings)} alerta(s):\n" + "\n".join(findings)
+
+
 def _direct_operational_reply(query: str, request: Request | None = None, chat_id: str | None = None) -> str | None:
     """Respuestas deterministas; conserva entidad operativa para referencias futuras."""
     text = str(query or '').strip()
@@ -399,6 +438,9 @@ def _direct_operational_reply(query: str, request: Request | None = None, chat_i
                 low = text.casefold()
         except Exception:
             pass
+    health_reply = _livi_health_reply(query)
+    if health_reply:
+        return health_reply
     quote_reply = _quote_reply_from_query(text, request)
     if quote_reply:
         return quote_reply
@@ -454,10 +496,11 @@ def _direct_operational_reply(query: str, request: Request | None = None, chat_i
                 lines.append(f"Mensajes registrados ({len(messages)}):")
                 lines.extend(f"- {message['created_at']}: canal={message['channel']}; emisor={message['sender_role']}; {str(message['body'] or '')[:500]}" for message in messages)
                 context = {"entity_type": "trip", "entity_name": f"Viaje {trip_id}", "passenger_ids": [], "driver_ids": [], "trip_ids": [trip_id], "last_query_type": "trip_timeline"}
-                try:
-                    repo.save_operational_context(chat_id, context)
-                except Exception:
-                    pass
+                if chat_id:
+                    try:
+                        repo.save_operational_context(chat_id, context)
+                    except Exception:
+                        pass
                 return "\n".join(lines)
             if any(term in low for term in ("cancelación", "cancelacion", "cancelaciones", "cancelled", "canceled")):
                 whatsapp_only = any(term in low for term in ("whatsapp", "número", "numero", "números", "numeros"))
