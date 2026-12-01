@@ -434,14 +434,23 @@ def _direct_operational_reply(query: str, request: Request | None = None, chat_i
                     ORDER BY created_at ASC, id ASC LIMIT 200
                 """, (trip_id,))
                 messages = cur.fetchall()
+                cur.execute("""
+                    SELECT quote_id, conversation_id, whatsapp_user, origen, destino,
+                           options, expires_at, consumed_at, created_at
+                    FROM livi_whatsapp_quotes
+                    WHERE conversation_id = %s
+                    ORDER BY created_at ASC
+                """, (trip['conversation_id'],))
+                quotes = cur.fetchall()
                 phone = _safe_phone(trip.get('whatsapp_user') or trip.get('whatsapp_user_id'))
                 lines = [
                     f"Viaje {trip_id}: estado={trip['status']}; canal={'WhatsApp' if phone != '—' else 'Dashboard/web'}; número={phone}; conversación={trip['conversation_id'] or '—'}",
                     f"Ruta: {trip['origen']} → {trip['destino']}; tarifa={trip['fare'] or '—'}; creado={trip['created_at']}; actualizado={trip['updated_at']}",
                     f"Tracking: {trip['tracking_message_status'] or 'no registrado'}; enviado={trip['tracking_message_sent_at'] or 'no'}; motivo de cancelación={trip['cancellation_reason'] or 'no registrado'}",
-                    f"Eventos registrados ({len(events)}):",
+                    f"Cotizaciones WhatsApp ({len(quotes)}):",
                 ]
-                lines.extend(f"- {event['created_at']}: {event['event_type']}; {event['previous_status'] or '—'} → {event['new_status'] or '—'}; actor={event['actor_role'] or '—'}; detalle={event['metadata'] or {}}" for event in events)
+                lines.extend(f"- {quote['created_at']}: quote_id={quote['quote_id']}; {quote['origen']} → {quote['destino']}; expira={quote['expires_at']}; consumida={quote['consumed_at'] or 'no'}" for quote in quotes)
+                lines.append(f"Eventos registrados ({len(events)}):")
                 lines.append(f"Mensajes registrados ({len(messages)}):")
                 lines.extend(f"- {message['created_at']}: canal={message['channel']}; emisor={message['sender_role']}; {str(message['body'] or '')[:500]}" for message in messages)
                 context = {"entity_type": "trip", "entity_name": f"Viaje {trip_id}", "passenger_ids": [], "driver_ids": [], "trip_ids": [trip_id], "last_query_type": "trip_timeline"}
