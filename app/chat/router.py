@@ -517,6 +517,7 @@ def _direct_operational_reply(query: str, request: Request | None = None, chat_i
                 if len(missing) == 2:
                     return f"Sí, puedo prepararlo. Me faltan dos datos: {missing[0]} y {missing[1]}."
                 return "Sí, puedo prepararlo. Para empezar, ¿cuál es el origen y cuál es el destino?"
+            if any(term in low for term in ("cancelación", "cancelacion", "cancelaciones", "cancelled", "canceled")):
                 whatsapp_only = any(term in low for term in ("whatsapp", "número", "numero", "números", "numeros"))
                 cur.execute("""
                     SELECT t.id, t.status, t.whatsapp_user, t.whatsapp_user_id, t.conversation_id,
