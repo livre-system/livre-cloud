@@ -118,7 +118,9 @@ def _get_operational_context() -> str:
                        t.assigned_driver_user_id,
                        t.tracking_plate, t.service_type_name, t.service_type_id,
                        t.payment_status, t.payment_method, t.payment_provider, t.paid_at,
-                       t.fare, t.original_fare, t.final_fare, t.created_at, t.updated_at
+                       t.fare, t.original_fare, t.final_fare,
+                       t.tracking_message_sent_at, t.tracking_message_status, t.tracking_message_error,
+                       t.created_at, t.updated_at
                 FROM livi_trips t
                 LEFT JOIN livre_users du ON du.id = t.assigned_driver_user_id
                 ORDER BY t.updated_at DESC NULLS LAST
@@ -134,6 +136,7 @@ def _get_operational_context() -> str:
                 f"pago={row['payment_status'] or '—'} / medio={row['payment_method'] or '—'} / proveedor={row['payment_provider'] or '—'}; "
                 f"pagado={row['paid_at'] or '—'}; "
                 f"chofer={row['assigned_driver_name'] or row['tracking_driver_name'] or 'sin asignar'}; "
+                f"tracking={row['tracking_message_status'] or 'no registrado'}; tracking_enviado={row['tracking_message_sent_at'] or 'no'}; "
                 f"patente={row['tracking_plate'] or '—'}; "
                 f"actualizado={row['updated_at'] or row['created_at']}"
             )

@@ -1725,6 +1725,7 @@ def driver_update_status(
         try:
             from app.voice.elevenlabs_admin import send_arrival_whatsapp
             send_arrival_whatsapp(trip_id, cur=cur)
+            record_trip_event(cur, trip_id=trip_id, actor_user_id=user["id"], actor_role="driver", event_type="arrival_whatsapp_sent", new_status=payload.status, metadata={"channel": "whatsapp"})
             log.info("[MOBILITY ARRIVAL] aviso WhatsApp aceptado trip=%s", trip_id)
         except Exception as arrival_error:
             log.error("[MOBILITY ARRIVAL] fallo WhatsApp trip=%s error=%s", trip_id, str(arrival_error)[:300])
