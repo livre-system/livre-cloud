@@ -151,16 +151,15 @@ def _direct_operational_reply(query: str) -> str | None:
                 passengers = cur.fetchall()
                 if passengers:
                     return '\n'.join([f"Encontré {len(passengers)} cliente(s):"] + [f"- {p['first_name']} {p['last_name']}; teléfono={p['phone'] or 'sin número'}" for p in passengers])
-            if 'chofer' in low or 'conductor' in low or 'fabio' in low:
+            if 'chofer' in low or 'conductor' in low or 'fabio' in low or 'perez' in low:
                 search_term = re.sub(r"\b(choferes?|conductores?|datos|tenes|tienes|de|la|los|las|ubicación|ubicacion|actual|quien|quién|es|el|y)\b", " ", text, flags=re.IGNORECASE).strip()
-                term = f"%{search_term or '%'}%"
                 search_words = [word for word in search_term.split() if len(word) > 1]
                 if len(search_words) >= 2:
                     driver_where = " AND ".join(["u.name ILIKE %s"] * len(search_words))
                     driver_params = [f"%{word}%" for word in search_words]
                 else:
                     driver_where = "u.name ILIKE %s OR u.username ILIKE %s"
-                    driver_params = [term, term]
+                    driver_params = [f"%{search_term or '%'}%"] * 2
                 cur.execute(f"""
                     SELECT u.name, u.username, a.operational_status, a.current_latitude, a.current_longitude, a.location_updated_at,
                            (a.location_updated_at >= NOW() - INTERVAL '2 minutes') AS location_fresh
@@ -177,7 +176,7 @@ def _direct_operational_reply(query: str) -> str | None:
                           AND tracking_driver_name ILIKE ALL(%s)
                         ORDER BY tracking_driver_name LIMIT 50
                     """, ([f"%{word}%" for word in search_words],))
-                    drivers = [{"name": row["name"], "username": None, "operational_status": "registrado en viajes", "location_updated_at": None} for row in cur.fetchall()]
+                    drivers = [{"name": row["name"], "username": None, "operational_status": "registrado en viajes", "location_updated_at": None, "location_fresh": False} for row in cur.fetchall()]
                 if drivers:
                     return '\n'.join([f"Encontré {len(drivers)} chofer(es):"] + [f"- {d['name'] or d['username']}; estado={d['operational_status']}; GPS={'actual' if d.get('location_fresh') else 'última ubicación conocida'}; última ubicación={d['location_updated_at'] or '—'}" for d in drivers])
             if 'vehículo' in low or 'vehiculos' in low or 'vehículos' in low:
