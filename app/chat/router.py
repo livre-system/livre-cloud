@@ -408,21 +408,26 @@ def _direct_operational_reply(query: str, request: Request | None = None, chat_i
             if person_reply:
                 return person_reply
             if any(term in low for term in ("cancelación", "cancelacion", "cancelaciones", "cancelled", "canceled")):
+                whatsapp_only = any(term in low for term in ("whatsapp", "número", "numero", "números", "numeros"))
                 cur.execute("""
-                    SELECT id, status, whatsapp_user, origen, destino, created_at, updated_at,
-                           cancellation_reason
-                    FROM livi_trips
-                    WHERE status IN ('cancelled', 'canceled')
-                    ORDER BY COALESCE(updated_at, created_at) DESC NULLS LAST, id DESC
+                    SELECT t.id, t.status, t.whatsapp_user, t.whatsapp_user_id, t.conversation_id,
+                           t.origen, t.destino, t.created_at, t.updated_at, t.cancellation_reason,
+                           p.first_name, p.last_name, p.phone
+                    FROM livi_trips t
+                    LEFT JOIN livre_crm_passengers p ON regexp_replace(COALESCE(p.whatsapp_user, p.phone, ''), '[^0-9]', '', 'g') = regexp_replace(COALESCE(t.whatsapp_user_id, t.whatsapp_user), '[^0-9]', '', 'g')
+                    WHERE t.status IN ('cancelled', 'canceled')
+                      AND (%s = FALSE OR COALESCE(t.whatsapp_user, t.whatsapp_user_id, '') <> '')
+                    ORDER BY COALESCE(t.updated_at, t.created_at) DESC NULLS LAST, t.id DESC
                     LIMIT 10
-                """)
+                """, (whatsapp_only,))
                 rows = cur.fetchall()
                 if not rows:
-                    return "No hay cancelaciones registradas."
-                lines = [f"Últimas cancelaciones ({len(rows)}):"]
+                    return "No encontré cancelaciones de WhatsApp registradas."
+                lines = [f"Últimas cancelaciones de WhatsApp ({len(rows)}):"]
                 for row in rows:
-                    channel = 'WhatsApp' if row['whatsapp_user'] else 'Dashboard/web'
-                    lines.append(f"- Viaje {row['id']}: {row['origen'] or '—'} → {row['destino'] or '—'}; canal={channel}; fecha={row['updated_at'] or row['created_at']}; motivo={row['cancellation_reason'] or 'no registrado'}")
+                    phone = _safe_phone(row['whatsapp_user'] or row['whatsapp_user_id'] or row['phone'])
+                    passenger = f"{row['first_name'] or ''} {row['last_name'] or ''}".strip() or 'no identificado'
+                    lines.append(f"- Viaje {row['id']}: pasajero={passenger}; número={phone}; origen={row['origen'] or '—'}; destino={row['destino'] or '—'}; conversación={row['conversation_id'] or '—'}; fecha={row['updated_at'] or row['created_at']}; motivo={row['cancellation_reason'] or 'no registrado'}")
                 return "\n".join(lines)
 
                 cur.execute("""
