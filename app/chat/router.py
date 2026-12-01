@@ -422,8 +422,8 @@ def _direct_operational_reply(query: str, request: Request | None = None, chat_i
                 """, (whatsapp_only,))
                 rows = cur.fetchall()
                 if not rows:
-                    return "No encontré cancelaciones de WhatsApp registradas."
-                lines = [f"Últimas cancelaciones de WhatsApp ({len(rows)}):"]
+                    return "No encontré cancelaciones de WhatsApp registradas." if whatsapp_only else "No hay cancelaciones registradas."
+                lines = [f"Últimas cancelaciones{' de WhatsApp' if whatsapp_only else ''} ({len(rows)}):"]
                 for row in rows:
                     phone = _safe_phone(row['whatsapp_user'] or row['whatsapp_user_id'] or row['phone'])
                     passenger = f"{row['first_name'] or ''} {row['last_name'] or ''}".strip() or 'no identificado'
