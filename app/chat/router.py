@@ -153,9 +153,27 @@ def _get_operational_context() -> str:
                 LIMIT 250
             """)
             drivers = cur.fetchall()
+            cur.execute("""
+                SELECT trip_id, event_type, actor_role, new_status, created_at, metadata
+                FROM livre_trip_audit_events
+                ORDER BY created_at DESC, id DESC
+                LIMIT 40
+            """)
+            audit_events = cur.fetchall()
+            cur.execute("""
+                SELECT trip_id, channel, sender_role, body, created_at
+                FROM livre_trip_messages
+                ORDER BY created_at DESC, id DESC
+                LIMIT 40
+            """)
+            trip_messages = cur.fetchall()
         lines.insert(1, f"Choferes registrados: {driver_totals.get('total', 0)}; mensajes: {message_total.get('total', 0)}; registros de comisiones: {commission_total.get('total', 0)}")
         lines.append("Directorio de choferes:")
         lines.extend(f"- {driver['name'] or driver['username'] or 'Sin nombre'}; estado={driver['operational_status'] or 'sin estado'}; activo={driver['active']}" for driver in drivers)
+        lines.append("Historial reciente de eventos:")
+        lines.extend(f"- viaje={event['trip_id']}; evento={event['event_type']}; actor={event['actor_role'] or '—'}; estado={event['new_status'] or '—'}; fecha={event['created_at']}; detalle={event['metadata'] or {}}" for event in audit_events)
+        lines.append("Mensajes recientes de viajes:")
+        lines.extend(f"- viaje={message['trip_id']}; canal={message['channel']}; emisor={message['sender_role']}; fecha={message['created_at']}; texto={str(message['body'] or '')[:500]}" for message in trip_messages)
         return "\n".join(lines)
     except Exception as exc:
         import logging
