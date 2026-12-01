@@ -138,6 +138,7 @@ def _public_trip(trip) -> PublicTrip:
         discount_amount=float(trip["discount_amount"]) if trip.get("discount_amount") is not None else None,
         final_fare=float(trip["final_fare"]) if trip.get("final_fare") is not None else None,
         fare_source=trip.get("fare_source"),
+        scheduled_at=trip.get("scheduled_at"),
     )
 
 
@@ -428,7 +429,7 @@ def public_tracking(tracking_token: str, cur=Depends(get_cursor_dep)):
                conflict_reason,
                tracking_driver_name, tracking_plate, tracking_vehicle_model,
                tracking_vehicle_color, tracking_latitude,
-               tracking_longitude, tracking_location_updated_at, fare, original_fare,
+               tracking_longitude, tracking_location_updated_at, scheduled_at, fare, original_fare,
                discount_percentage, discount_amount, final_fare, fare_source,
                EXISTS (
                    SELECT 1 FROM livre_trip_audit_events e

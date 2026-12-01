@@ -84,6 +84,7 @@ class PublicTrip(BaseModel):
     discount_amount: float | None = None
     final_fare: float | None = None
     fare_source: str | None = None
+    scheduled_at: datetime | None = None
 
 
 class PassengerTrackingTrip(PublicTrip):
