@@ -533,6 +533,17 @@ def _direct_operational_reply(query: str, request: Request | None = None, chat_i
                     passenger = f"{row['first_name'] or ''} {row['last_name'] or ''}".strip() or 'no identificado'
                     lines.append(f"- Viaje {row['id']}: pasajero={passenger}; número={phone}; origen={row['origen'] or '—'}; destino={row['destino'] or '—'}; conversación={row['conversation_id'] or '—'}; fecha={row['updated_at'] or row['created_at']}; motivo={row['cancellation_reason'] or 'no registrado'}")
                 return "\n".join(lines)
+            if "ayer" in low and any(term in low for term in ("cómo estuvo", "como estuvo", "resumen", "día", "dia")):
+                cur.execute("""SELECT status, COUNT(*) AS total FROM livi_trips WHERE created_at >= CURRENT_DATE - INTERVAL '1 day' AND created_at < CURRENT_DATE GROUP BY status ORDER BY total DESC""")
+                totals = cur.fetchall()
+                cur.execute("""SELECT COUNT(*) AS total FROM livre_trip_messages WHERE created_at >= CURRENT_DATE - INTERVAL '1 day' AND created_at < CURRENT_DATE""")
+                messages_row = cur.fetchone() or {"total": 0}
+                messages = messages_row['total']
+                cur.execute("""SELECT COUNT(*) AS total FROM livre_trip_audit_events WHERE created_at >= CURRENT_DATE - INTERVAL '1 day' AND created_at < CURRENT_DATE""")
+                events_row = cur.fetchone() or {"total": 0}
+                events = events_row['total']
+                total_trips = sum(int(row['total']) for row in totals)
+                return "\n".join([f"Resumen de ayer: registré {total_trips} viaje(s), {messages} mensaje(s) y {events} evento(s) operativo(s).", "Estados: " + (", ".join(f"{row['status']}={row['total']}" for row in totals) if totals else "sin viajes registrados")])
 
                 cur.execute("""
                     SELECT id, status, whatsapp_user, origen, destino, created_at
