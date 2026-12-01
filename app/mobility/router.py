@@ -979,6 +979,7 @@ def driver_trips(cur=Depends(get_cursor_dep), user: dict = Depends(require_drive
     """Lists open trips available to this conductor and trips already assigned to them."""
     # Un viaje que agotó la ventana de búsqueda pasa a Perdidas sólo cuando
     # tampoco existe ningún conductor disponible en toda la flota.
+    scheduled_lead_minutes = max(30, int(os.getenv("SCHEDULED_TRIP_LEAD_MINUTES", "40")))
     timeout_minutes = max(1, int(os.getenv("TRIP_SEARCH_TIMEOUT_MINUTES", "10")))
     cur.execute(
         """
@@ -986,8 +987,9 @@ def driver_trips(cur=Depends(get_cursor_dep), user: dict = Depends(require_drive
            SET status = 'searching', updated_at = NOW()
          WHERE status = 'scheduled'
            AND scheduled_at IS NOT NULL
-           AND scheduled_at <= NOW()
-        """
+           AND scheduled_at <= NOW() + (%s || ' minutes')::interval
+        """,
+        (str(scheduled_lead_minutes),),
     )
     cur.execute(
         """
@@ -1046,7 +1048,7 @@ def driver_trips(cur=Depends(get_cursor_dep), user: dict = Depends(require_drive
                 AND t.status IN ('scheduled', 'searching')
                 AND t.assigned_driver_user_id IS NULL
                 AND (
-                    (t.status = 'scheduled' AND t.scheduled_at IS NOT NULL AND t.scheduled_at <= NOW())
+                    (t.status = 'scheduled' AND t.scheduled_at IS NOT NULL AND t.scheduled_at <= NOW() + (%s || ' minutes')::interval)
                     OR (t.status = 'searching' AND t.created_at >= NOW() - (%s || ' minutes')::interval)
                 )
                 AND NOT EXISTS (
