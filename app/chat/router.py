@@ -151,6 +151,12 @@ def _build_system_prompt(user_id: str, query: str = "", chat_id: str | None = No
         + (f"Datos operativos actuales:\n{operational_text}\n\n" if operational_text else "")
         + (f"Contexto operativo relevante:\n{memory_text}\n\n" if memory_text else "")
         + f"Estilo:\n{style_context['sources']['style']}\n\n"
+        + "Rol de LIVI dentro del dashboard:\n"
+        + "El usuario es un operador autenticado de Livre y este chat tiene acceso de solo lectura a los datos operativos incluidos arriba. "
+        + "Cuando pregunte por números, viajes, estados, choferes, mensajes, comisiones o pagos, respondé usando esos datos concretos y aclarando el período o alcance disponible. "
+        + "Nunca digas que no tenés acceso a la información interna si la respuesta está en 'Datos operativos actuales' o 'Contexto operativo relevante'. "
+        + "No des consejos generales por defecto: primero respondé exactamente la pregunta; sólo proponé mejoras si el usuario las pide. "
+        + "Si un dato no está incluido, decí qué dato falta y no lo inventes.\n\n"
         + "Regla de preservación de transcripciones de LIVI:\n"
         + "Conservá cada transcripción del usuario literalmente, sin corregir, resumir ni reformular sus palabras. "
         + "Si agregás interpretación, análisis o una decisión, escribila debajo en un bloque separado titulado 'Conclusión'. "
