@@ -98,11 +98,15 @@ def _search_memory(user_id: str, query: str, chat_id: str | None = None) -> str:
     return result
 
 
-def _get_operational_context() -> str:
+def _get_operational_context(query: str = "") -> str:
     """Contexto amplio, seguro y de solo lectura para consultas del dashboard."""
     drivers = []
     audit_events = []
     trip_messages = []
+    matched_trips = []
+    matched_drivers = []
+    matched_passengers = []
+    search_text = ""
     try:
         with get_cursor() as cur:
             cur.execute("""
@@ -172,6 +176,38 @@ def _get_operational_context() -> str:
                 LIMIT 40
             """)
             trip_messages = cur.fetchall()
+            matched_trips = []
+            matched_drivers = []
+            matched_passengers = []
+            search_text = str(query or '').strip()[:120]
+            if search_text:
+                term = f"%{search_text}%"
+                cur.execute("""
+                    SELECT t.id, t.status, t.passenger_name, t.whatsapp_user, t.origen, t.destino,
+                           t.assigned_driver_user_id, COALESCE(du.name, t.tracking_driver_name) AS driver_name,
+                           t.fare, t.tracking_message_status, t.tracking_message_sent_at, t.created_at, t.updated_at
+                    FROM livi_trips t
+                    LEFT JOIN livre_users du ON du.id = t.assigned_driver_user_id
+                    WHERE CAST(t.id AS TEXT) ILIKE %s OR COALESCE(t.passenger_name, '') ILIKE %s
+                       OR COALESCE(t.whatsapp_user, '') ILIKE %s OR t.origen ILIKE %s OR t.destino ILIKE %s
+                       OR COALESCE(du.name, '') ILIKE %s
+                    ORDER BY t.updated_at DESC NULLS LAST LIMIT 25
+                """, [term] * 6)
+                matched_trips = cur.fetchall()
+                cur.execute("""
+                    SELECT u.name, u.username, a.operational_status, a.active
+                    FROM livre_driver_accounts a JOIN livre_users u ON u.id = a.user_id
+                    WHERE u.name ILIKE %s OR u.username ILIKE %s
+                    ORDER BY u.name LIMIT 25
+                """, [term, term])
+                matched_drivers = cur.fetchall()
+                cur.execute("""
+                    SELECT id, first_name, last_name, phone, whatsapp_user
+                    FROM livre_crm_passengers
+                    WHERE first_name ILIKE %s OR last_name ILIKE %s OR phone ILIKE %s OR whatsapp_user ILIKE %s
+                    ORDER BY id DESC LIMIT 25
+                """, [term] * 4)
+                matched_passengers = cur.fetchall()
         lines.insert(1, f"Choferes registrados: {driver_totals.get('total', 0)}; mensajes: {message_total.get('total', 0)}; registros de comisiones: {commission_total.get('total', 0)}")
         lines.append("Directorio de choferes:")
         lines.extend(f"- {driver['name'] or driver['username'] or 'Sin nombre'}; estado={driver['operational_status'] or 'sin estado'}; activo={driver['active']}" for driver in drivers)
@@ -179,6 +215,11 @@ def _get_operational_context() -> str:
         lines.extend(f"- viaje={event['trip_id']}; evento={event['event_type']}; actor={event['actor_role'] or '—'}; estado={event['new_status'] or '—'}; fecha={event['created_at']}; detalle={event['metadata'] or {}}" for event in audit_events)
         lines.append("Mensajes recientes de viajes:")
         lines.extend(f"- viaje={message['trip_id']}; canal={message['channel']}; emisor={message['sender_role']}; fecha={message['created_at']}; texto={str(message['body'] or '')[:500]}" for message in trip_messages)
+        if search_text:
+            lines.append(f"Resultados específicos para la consulta: {search_text}")
+            lines.extend(f"- viaje={trip['id']}; estado={trip['status']}; pasajero={trip['passenger_name'] or '—'}; whatsapp={trip['whatsapp_user'] or '—'}; origen={trip['origen']}; destino={trip['destino']}; chofer={trip['driver_name'] or 'sin asignar'}; tarifa={trip['fare'] or '—'}; tracking={trip['tracking_message_status'] or '—'}; tracking_enviado={trip['tracking_message_sent_at'] or 'no'}" for trip in matched_trips)
+            lines.extend(f"- chofer={driver['name'] or driver['username']}; estado={driver['operational_status'] or '—'}; activo={driver['active']}" for driver in matched_drivers)
+            lines.extend(f"- cliente={passenger['first_name']} {passenger['last_name']}; whatsapp={passenger['whatsapp_user'] or passenger['phone'] or '—'}" for passenger in matched_passengers)
         return "\n".join(lines)
     except Exception as exc:
         import logging
@@ -196,7 +237,7 @@ def _build_system_prompt(user_id: str, query: str = "", chat_id: str | None = No
     # toda la memoria histórica puede generar prompts de decenas de MB.
     memory_text = semantic_text or _get_all_memory(user_id, chat_id)
 
-    operational_text = _get_operational_context()
+    operational_text = _get_operational_context(query)
     print(f">>> SYSTEM PROMPT MEMORY: {len(memory_text)} chars", flush=True)
     return (
         f"Fecha y hora actual: {base_context['fecha_actual']}\n\n"
