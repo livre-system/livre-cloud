@@ -86,6 +86,7 @@ def _search_memory(user_id: str, query: str, chat_id: str | None = None) -> str:
 
 def _get_operational_context() -> str:
     """Contexto amplio, seguro y de solo lectura para consultas del dashboard."""
+    drivers = []
     try:
         with get_cursor() as cur:
             cur.execute("""
@@ -96,24 +97,28 @@ def _get_operational_context() -> str:
             """)
             totals = ", ".join(f"{r['status'] or 'sin_estado'}={r['total']}" for r in cur.fetchall())
             cur.execute("""
-                SELECT id, origen, destino, status, tracking_driver_name,
-                       tracking_plate, service_type_name, service_type_id,
-                       payment_status, payment_method, payment_provider, paid_at,
-                       fare, original_fare, final_fare, created_at, updated_at
-                FROM livi_trips
-                ORDER BY updated_at DESC NULLS LAST
+                SELECT t.id, t.origen, t.destino, t.status, t.tracking_driver_name,
+                       du.name AS assigned_driver_name,
+                       t.assigned_driver_user_id,
+                       t.tracking_plate, t.service_type_name, t.service_type_id,
+                       t.payment_status, t.payment_method, t.payment_provider, t.paid_at,
+                       t.fare, t.original_fare, t.final_fare, t.created_at, t.updated_at
+                FROM livi_trips t
+                LEFT JOIN livre_users du ON du.id = t.assigned_driver_user_id
+                ORDER BY t.updated_at DESC NULLS LAST
                 LIMIT 100
             """)
             recent = cur.fetchall()
         lines = [f"Estados de viajes: {totals or 'sin datos'}"]
         for row in recent:
             lines.append(
-                f"Viaje {row['id']}: {row['status'] or 'sin estado'}; "
+                f"Viaje {row['id']}: estado={row['status'] or 'sin estado'}; "
                 f"origen={row['origen'] or '—'}; destino={row['destino'] or '—'}; "
                 f"servicio={row['service_type_name'] or row['service_type_id'] or '—'}; "
                 f"pago={row['payment_status'] or '—'} / medio={row['payment_method'] or '—'} / proveedor={row['payment_provider'] or '—'}; "
                 f"pagado={row['paid_at'] or '—'}; "
-                f"chofer={row['tracking_driver_name'] or '—'}; patente={row['tracking_plate'] or '—'}; "
+                f"chofer={row['assigned_driver_name'] or row['tracking_driver_name'] or 'sin asignar'}; "
+                f"patente={row['tracking_plate'] or '—'}; "
                 f"actualizado={row['updated_at'] or row['created_at']}"
             )
             cur.execute("""
@@ -126,7 +131,17 @@ def _get_operational_context() -> str:
             message_total = cur.fetchone() or {}
             cur.execute("SELECT COUNT(*) AS total FROM livre_crm_commissions")
             commission_total = cur.fetchone() or {}
+            cur.execute("""
+                SELECT u.name, u.username, a.operational_status, a.active
+                FROM livre_driver_accounts a
+                JOIN livre_users u ON u.id = a.user_id
+                ORDER BY u.name NULLS LAST
+                LIMIT 250
+            """)
+            drivers = cur.fetchall()
         lines.insert(1, f"Choferes registrados: {driver_totals.get('total', 0)}; mensajes: {message_total.get('total', 0)}; registros de comisiones: {commission_total.get('total', 0)}")
+        lines.append("Directorio de choferes:")
+        lines.extend(f"- {driver['name'] or driver['username'] or 'Sin nombre'}; estado={driver['operational_status'] or 'sin estado'}; activo={driver['active']}" for driver in drivers)
         return "\n".join(lines)
     except Exception as exc:
         import logging
