@@ -1,4 +1,6 @@
 import re
+import unicodedata
+from difflib import SequenceMatcher
 
 from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Form, Request
 from pydantic import BaseModel, Field
@@ -100,6 +102,38 @@ def _search_memory(user_id: str, query: str, chat_id: str | None = None) -> str:
     return result
 
 
+def _name_tokens(value: str) -> list[str]:
+    normalized = unicodedata.normalize("NFKD", str(value or "")).casefold()
+    normalized = "".join(char for char in normalized if not unicodedata.combining(char))
+    return re.findall(r"[a-z0-9]+", normalized)
+
+
+def _fuzzy_name_match(query: str, candidate: str) -> bool:
+    """Acepta orden distinto y typos pequeños sin hacer coincidencias amplias."""
+    wanted = _name_tokens(query)
+    available = _name_tokens(candidate)
+    if not wanted or not available:
+        return False
+    matched = 0
+    for token in wanted:
+        if len(token) < 3:
+            continue
+        if any(token in other or other in token for other in available):
+            matched += 1
+            continue
+        if max(SequenceMatcher(None, token, other).ratio() for other in available) >= 0.78:
+            matched += 1
+    significant = sum(len(token) >= 3 for token in wanted)
+    return significant > 0 and matched == significant
+
+
+def _safe_phone(value: str | None) -> str:
+    digits = re.sub(r"\D", "", str(value or ""))
+    if len(digits) <= 4:
+        return digits or "sin número"
+    return f"{digits[:2]}{'*' * max(0, len(digits) - 4)}{digits[-2:]}"
+
+
 def _direct_operational_reply(query: str) -> str | None:
     """Respuestas deterministas para preguntas que no deben quedar a criterio del LLM."""
     text = str(query or '').strip()
@@ -150,8 +184,20 @@ def _direct_operational_reply(query: str) -> str | None:
                     ORDER BY id DESC LIMIT 20
                 """, passenger_params)
                 passengers = cur.fetchall()
+                if not passengers and len(search_words) >= 2:
+                    # Fallback acotado para errores de escritura (p. ej. Perz → Perez).
+                    cur.execute("""
+                        SELECT first_name, last_name, phone
+                        FROM livre_crm_passengers
+                        WHERE first_name ILIKE %s OR last_name ILIKE %s
+                        ORDER BY id DESC LIMIT 200
+                    """, (f"%{search_words[0]}%", f"%{search_words[0]}%"))
+                    passengers = [
+                        row for row in cur.fetchall()
+                        if _fuzzy_name_match(" ".join(search_words), f"{row['first_name']} {row['last_name']}")
+                    ]
                 if passengers:
-                    passenger_reply = '\n'.join([f"Cliente registrado ({len(passengers)}):"] + [f"- {p['first_name']} {p['last_name']}; teléfono={p['phone'] or 'sin número'}" for p in passengers])
+                    passenger_reply = '\n'.join([f"Cliente registrado ({len(passengers)}):"] + [f"- {p['first_name']} {p['last_name']}; teléfono={_safe_phone(p['phone'])}" for p in passengers])
             if 'chofer' in low or 'conductor' in low or 'fabio' in low or 'perez' in low:
                 search_term = re.sub(r"\b(choferes?|conductores?|datos|tenes|tienes|de|la|los|las|ubicación|ubicacion|actual|quien|quién|es|el|y)\b", " ", text, flags=re.IGNORECASE).strip()
                 search_words = [word for word in search_term.split() if len(word) > 1]
@@ -169,6 +215,20 @@ def _direct_operational_reply(query: str) -> str | None:
                     ORDER BY u.name LIMIT 50
                 """, driver_params)
                 drivers = cur.fetchall()
+                if not drivers and len(search_words) >= 2:
+                    # Busca candidatos por el token más distintivo y valida el nombre completo localmente.
+                    cur.execute("""
+                        SELECT u.name, u.username, a.operational_status, a.current_latitude,
+                               a.current_longitude, a.location_updated_at,
+                               (a.location_updated_at >= NOW() - INTERVAL '2 minutes') AS location_fresh
+                        FROM livre_driver_accounts a JOIN livre_users u ON u.id = a.user_id
+                        WHERE a.active = TRUE AND (u.name ILIKE %s OR u.username ILIKE %s)
+                        ORDER BY u.name LIMIT 200
+                    """, (f"%{search_words[0]}%", f"%{search_words[0]}%"))
+                    drivers = [
+                        row for row in cur.fetchall()
+                        if _fuzzy_name_match(" ".join(search_words), row["name"] or row["username"])
+                    ]
                 if not drivers and search_words:
                     cur.execute("""
                         SELECT DISTINCT tracking_driver_name AS name
