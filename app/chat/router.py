@@ -633,7 +633,11 @@ def chat_stream(body: ChatRequest, user: dict = Depends(require_auth)):
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Error interno del servidor")
 
 
-# ── Debug ───────────────────────────────────────────────────────────────────
+@router.get("/debug/direct")
+def debug_direct(query: str, user: dict = Depends(require_auth)):
+    return {"reply": _direct_operational_reply(query), "query": query}
+
+
 
 @router.get("/debug/memory")
 def debug_memory(user: dict = Depends(require_auth)):
