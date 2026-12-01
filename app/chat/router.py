@@ -134,13 +134,20 @@ def _direct_operational_reply(query: str) -> str | None:
                 return '\n'.join(lines)
             if 'cliente' in low or 'ezequiel' in low or 'fabio' in low or 'perez' in low:
                 search_term = re.sub(r"\b(clientes?|agendados?|datos|tenes|tienes|de|la|los|las|quien|quién|es|el|y)\b", " ", text, flags=re.IGNORECASE).strip()
-                term = f"%{search_term or '%'}%"
-                cur.execute("""
+                search_words = [word for word in search_term.split() if len(word) > 1]
+                if len(search_words) >= 2:
+                    passenger_where = " AND ".join(["(first_name ILIKE %s OR last_name ILIKE %s)"] * len(search_words))
+                    passenger_params = [value for word in search_words for value in (f"%{word}%", f"%{word}%")]
+                else:
+                    passenger_where = "first_name ILIKE %s OR last_name ILIKE %s OR phone ILIKE %s"
+                    term = f"%{search_term or '%'}%"
+                    passenger_params = [term, term, term]
+                cur.execute(f"""
                     SELECT first_name, last_name, phone
                     FROM livre_crm_passengers
-                    WHERE first_name ILIKE %s OR last_name ILIKE %s OR phone ILIKE %s
+                    WHERE {passenger_where}
                     ORDER BY id DESC LIMIT 20
-                """, (term, term, term))
+                """, passenger_params)
                 passengers = cur.fetchall()
                 if passengers:
                     return '\n'.join([f"Encontré {len(passengers)} cliente(s):"] + [f"- {p['first_name']} {p['last_name']}; teléfono={p['phone'] or 'sin número'}" for p in passengers])
