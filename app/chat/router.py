@@ -100,6 +100,15 @@ def _search_memory(user_id: str, query: str, chat_id: str | None = None) -> str:
     return result
 
 
+def _deterministic_reply(query: str) -> str | None:
+    text = str(query or '').strip().casefold()
+    if re.search(r"\b(pod[eé]s|puede|podr[ií]a|crear|cre[aá])\b", text) and re.search(r"\b(viaje|viajes|pedido)\b", text):
+        return ("Sí, puedo preparar y crear un viaje desde este dashboard. "
+                "Para hacerlo necesito origen, destino, cliente y tarifa; si no indicás la tarifa, la calculo. "
+                "Te voy a mostrar el resumen y sólo se crea cuando escribas **confirmo**.")
+    return None
+
+
 def _get_operational_context(query: str = "") -> str:
     """Contexto amplio, seguro y de solo lectura para consultas del dashboard."""
     drivers = []
@@ -433,19 +442,22 @@ def chat(body: ChatRequest, user: dict = Depends(require_auth)):
         ]
         logging.getLogger(__name__).info("[CHAT DEBUG] prompt_chars=%d message_chars=%d messages=%d provider=%s", len(system_prompt), sum(len(m["content"]) for m in chat_messages), len(chat_messages), body.provider)
         messages = [{"role": "system", "content": system_prompt}] + chat_messages
-        llm = get_llm_provider(body.provider)
-
-        try:
-            reply = llm.generate(messages)
-        except RuntimeError as e:
-            if _is_quota_error(e):
-                fallback = _get_fallback_provider(llm.__class__.__name__.lower().replace("provider", ""))
-                if fallback:
-                    reply = fallback.generate(messages)
+        deterministic = _deterministic_reply(query)
+        if deterministic:
+            reply = deterministic
+        else:
+            llm = get_llm_provider(body.provider)
+            try:
+                reply = llm.generate(messages)
+            except RuntimeError as e:
+                if _is_quota_error(e):
+                    fallback = _get_fallback_provider(llm.__class__.__name__.lower().replace("provider", ""))
+                    if fallback:
+                        reply = fallback.generate(messages)
+                    else:
+                        raise
                 else:
                     raise
-            else:
-                raise
 
         # Guardar respuesta del asistente
         repo.save_message(chat_id, "assistant", reply)
@@ -490,16 +502,21 @@ def chat_stream(body: ChatRequest, user: dict = Depends(require_auth)):
         ]
         logging.getLogger(__name__).info("[CHAT DEBUG] prompt_chars=%d message_chars=%d messages=%d provider=%s", len(system_prompt), sum(len(m["content"]) for m in chat_messages), len(chat_messages), body.provider)
         messages = [{"role": "system", "content": system_prompt}] + chat_messages
-        llm = get_llm_provider(body.provider)
+        deterministic = _deterministic_reply(query)
+        llm = None if deterministic else get_llm_provider(body.provider)
 
         full_reply = []
 
         def event_stream():
             try:
-                for chunk in llm.generate_stream(messages):
-                    full_reply.append(chunk)
-                    escaped = chunk.replace("\n", "\\n")
-                    yield f"data: {escaped}\n\n"
+                if deterministic:
+                    full_reply.append(deterministic)
+                    yield f"data: {deterministic.replace(chr(10), chr(92) + 'n')}\n\n"
+                else:
+                    for chunk in llm.generate_stream(messages):
+                        full_reply.append(chunk)
+                        escaped = chunk.replace("\n", "\\n")
+                        yield f"data: {escaped}\n\n"
             except RuntimeError as e:
                 if _is_quota_error(e):
                     try:
