@@ -44,8 +44,23 @@ def ensure_tables():
                     driver_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
                     trip_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
                     last_query_type TEXT,
+                    intent TEXT,
+                    conversation_step TEXT,
+                    origin TEXT,
+                    destination TEXT,
+                    passenger TEXT,
+                    whatsapp_user TEXT,
+                    fare NUMERIC(12,2),
                     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
                 );
+                ALTER TABLE chat_operational_context ADD COLUMN IF NOT EXISTS intent TEXT;
+                ALTER TABLE chat_operational_context ADD COLUMN IF NOT EXISTS conversation_step TEXT;
+                ALTER TABLE chat_operational_context ADD COLUMN IF NOT EXISTS origin TEXT;
+                ALTER TABLE chat_operational_context ADD COLUMN IF NOT EXISTS destination TEXT;
+                ALTER TABLE chat_operational_context ADD COLUMN IF NOT EXISTS passenger TEXT;
+                ALTER TABLE chat_operational_context ADD COLUMN IF NOT EXISTS whatsapp_user TEXT;
+                ALTER TABLE chat_operational_context ADD COLUMN IF NOT EXISTS fare NUMERIC(12,2);
+                ALTER TABLE chat_operational_context ADD COLUMN IF NOT EXISTS pending_action TEXT;
             """)
         conn.commit()
 
@@ -129,27 +144,40 @@ def delete_all_chats(user_id: str) -> int:
 
 
 def save_operational_context(chat_id: str, context: dict):
-    """Persiste la entidad operativa resuelta para resolver referencias futuras."""
+    """Persiste entidad y estado conversacional para continuar un flujo."""
     import json
     with _conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
                 INSERT INTO chat_operational_context
-                    (chat_id, entity_type, entity_name, passenger_ids, driver_ids, trip_ids, last_query_type)
-                VALUES (%s, %s, %s, %s::jsonb, %s::jsonb, %s::jsonb, %s)
+                    (chat_id, entity_type, entity_name, passenger_ids, driver_ids, trip_ids,
+                     last_query_type, intent, conversation_step, origin, destination, passenger,
+                     whatsapp_user, fare, pending_action)
+                VALUES (%s, %s, %s, %s::jsonb, %s::jsonb, %s::jsonb, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 ON CONFLICT (chat_id) DO UPDATE SET
-                    entity_type = EXCLUDED.entity_type,
-                    entity_name = EXCLUDED.entity_name,
+                    entity_type = COALESCE(EXCLUDED.entity_type, chat_operational_context.entity_type),
+                    entity_name = COALESCE(EXCLUDED.entity_name, chat_operational_context.entity_name),
                     passenger_ids = EXCLUDED.passenger_ids,
                     driver_ids = EXCLUDED.driver_ids,
                     trip_ids = EXCLUDED.trip_ids,
                     last_query_type = EXCLUDED.last_query_type,
+                    intent = COALESCE(EXCLUDED.intent, chat_operational_context.intent),
+                    conversation_step = COALESCE(EXCLUDED.conversation_step, chat_operational_context.conversation_step),
+                    origin = COALESCE(EXCLUDED.origin, chat_operational_context.origin),
+                    destination = COALESCE(EXCLUDED.destination, chat_operational_context.destination),
+                    passenger = COALESCE(EXCLUDED.passenger, chat_operational_context.passenger),
+                    whatsapp_user = COALESCE(EXCLUDED.whatsapp_user, chat_operational_context.whatsapp_user),
+                    fare = COALESCE(EXCLUDED.fare, chat_operational_context.fare),
+                    pending_action = COALESCE(EXCLUDED.pending_action, chat_operational_context.pending_action),
                     updated_at = NOW()
                 """,
                 (chat_id, context.get("entity_type"), context.get("entity_name"),
                  json.dumps(context.get("passenger_ids", [])), json.dumps(context.get("driver_ids", [])),
-                 json.dumps(context.get("trip_ids", [])), context.get("last_query_type")),
+                 json.dumps(context.get("trip_ids", [])), context.get("last_query_type"),
+                 context.get("intent"), context.get("conversation_step"), context.get("origin"),
+                 context.get("destination"), context.get("passenger"), context.get("whatsapp_user"),
+                 context.get("fare"), context.get("pending_action")),
             )
         conn.commit()
 

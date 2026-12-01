@@ -503,20 +503,14 @@ def _direct_operational_reply(query: str, request: Request | None = None, chat_i
                         pass
                 return "\n".join(lines)
             if any(term in low for term in ("crear un viaje", "crear viaje", "podés crear", "podes crear", "puedes crear", "nuevo viaje")):
-                context = repo.get_operational_context(chat_id) if chat_id else None
-                missing = []
-                if not any(key in low for key in ("desde", "origen")): missing.append("origen")
-                if not any(key in low for key in ("hasta", "destino", "llega")): missing.append("destino")
-                if not any(key in low for key in ("cliente", "pasajero", "número", "numero")): missing.append("cliente o número de WhatsApp")
-                if context and context.get("entity_name") and "cliente o número de WhatsApp" in missing:
-                    missing.remove("cliente o número de WhatsApp")
-                if not missing:
-                    return "Perfecto. Ya tengo los datos principales. Voy a preparar una vista previa del viaje para que la revises y me confirmes antes de crearlo."
-                if len(missing) == 1:
-                    return f"Sí, puedo prepararlo. ¿Cuál es el {missing[0]}?"
-                if len(missing) == 2:
-                    return f"Sí, puedo prepararlo. Me faltan dos datos: {missing[0]} y {missing[1]}."
-                return "Sí, puedo prepararlo. Para empezar, ¿cuál es el origen y cuál es el destino?"
+                context = repo.get_operational_context(chat_id) if chat_id else {}
+                has_origin = any(key in low for key in ("desde", "origen")) or context.get("origin")
+                has_destination = any(key in low for key in ("hasta", "destino", "llega")) or context.get("destination")
+                if chat_id:
+                    repo.save_operational_context(chat_id, {"intent": "create_trip", "conversation_step": "collecting_trip_data", "last_query_type": "create_trip", "origin": context.get("origin"), "destination": context.get("destination"), "passenger": context.get("passenger"), "whatsapp_user": context.get("whatsapp_user"), "fare": context.get("fare"), "trip_ids": context.get("trip_ids", []), "passenger_ids": context.get("passenger_ids", []), "driver_ids": context.get("driver_ids", [])})
+                if not has_origin or not has_destination:
+                    return "Sí, puedo ayudarte a prepararlo. ¿Cuál es el origen y cuál es el destino?"
+                return "Perfecto, ya tengo origen y destino. ¿Para quién es el viaje?"
             if any(term in low for term in ("cancelación", "cancelacion", "cancelaciones", "cancelled", "canceled")):
                 whatsapp_only = any(term in low for term in ("whatsapp", "número", "numero", "números", "numeros"))
                 cur.execute("""
@@ -671,7 +665,7 @@ def _direct_operational_reply(query: str, request: Request | None = None, chat_i
 def _deterministic_reply(query: str) -> str | None:
     text = str(query or '').strip().casefold()
     if "viaje" in text and any(token in text for token in ("crear", "podes", "podés", "puede", "podría")):
-        return ("Sí, puedo ayudarte a prepararlo. ¿Cuál es el origen y cuál es el destino?")
+        return "Sí, puedo ayudarte a prepararlo. ¿Cuál es el origen y cuál es el destino?"
     return None
 
 
