@@ -101,6 +101,8 @@ def _search_memory(user_id: str, query: str, chat_id: str | None = None) -> str:
 def _get_operational_context() -> str:
     """Contexto amplio, seguro y de solo lectura para consultas del dashboard."""
     drivers = []
+    audit_events = []
+    trip_messages = []
     try:
         with get_cursor() as cur:
             cur.execute("""
