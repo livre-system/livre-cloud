@@ -450,7 +450,7 @@ def _direct_operational_reply(query: str, request: Request | None = None, chat_i
             if 'clima' in low or 'tiempo' in low and 'empresa' not in low:
                 return 'No tengo una herramienta meteorológica conectada. No voy a inventar el clima.'
             person_reply = _person_operational_reply(text, low, cur, chat_id=chat_id)
-            if person_reply:
+            if person_reply and not any(term in low for term in ("crear viaje", "crear un viaje", "podés crear", "podes crear", "puedes crear", "nuevo viaje")):
                 return person_reply
             if re.search(r"\b(viaje|trip)\s*#?\s*\d+\b", low) and any(token in low for token in ("qué pasó", "que paso", "historial", "timeline", "línea temporal", "linea temporal", "detalle")):
                 match = re.search(r"\b(?:viaje|trip)\s*#?\s*(\d+)\b", low)
@@ -671,9 +671,7 @@ def _direct_operational_reply(query: str, request: Request | None = None, chat_i
 def _deterministic_reply(query: str) -> str | None:
     text = str(query or '').strip().casefold()
     if "viaje" in text and any(token in text for token in ("crear", "podes", "podés", "puede", "podría")):
-        return ("Sí, puedo preparar y crear un viaje desde este dashboard. "
-                "Para hacerlo necesito origen, destino, cliente y tarifa; si no indicás la tarifa, la calculo. "
-                "Te voy a mostrar el resumen y sólo se crea cuando escribas **confirmo**.")
+        return ("Sí, puedo ayudarte a prepararlo. ¿Cuál es el origen y cuál es el destino?")
     return None
 
 
