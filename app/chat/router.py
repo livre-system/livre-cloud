@@ -170,9 +170,31 @@ def _quote_option_fields(option: dict, index: int) -> tuple[str, float | None, s
     return str(name), (float(fare) if fare is not None else None), str(payment)
 
 
+def _address_variants(address: str) -> list[str]:
+    raw = re.sub(r"\s+", " ", str(address or "")).strip()
+    if not raw:
+        return []
+    variants = [raw]
+    normalized = unicodedata.normalize("NFKD", raw).casefold()
+    normalized = "".join(char for char in normalized if not unicodedata.combining(char))
+    if re.search(r"\blainz\b", normalized):
+        fixed = re.sub(r"(?i)\bla[íi]nz\b", "lainez", raw)
+        if fixed not in variants:
+            variants.append(fixed)
+    return variants
+
+
 def _approximate_quote(origin_text: str, destination_text: str) -> dict | None:
-    origin_candidates = geocode_suggestions(origin_text)
-    destination_candidates = geocode_suggestions(destination_text)
+    origin_candidates = []
+    for variant in _address_variants(origin_text):
+        origin_candidates = geocode_suggestions(variant)
+        if origin_candidates:
+            break
+    destination_candidates = []
+    for variant in _address_variants(destination_text):
+        destination_candidates = geocode_suggestions(variant)
+        if destination_candidates:
+            break
     if not origin_candidates or not destination_candidates:
         return None
     origin = origin_candidates[0]
