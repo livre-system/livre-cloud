@@ -49,3 +49,27 @@ def test_livi_quotes_trip_price_instead_of_searching_existing_trip(monkeypatch):
     assert "Livre Ahorro" in reply
     assert "$5250" in reply
     assert "no tengo registro" not in reply.casefold()
+
+
+def test_livi_operational_context_resolves_follow_up_last_trip(monkeypatch):
+    class FakeCursor:
+        def execute(self, sql, *args):
+            if "livre_crm_passengers" in sql:
+                self.rows = [{"id": 1, "first_name": "Fabio", "last_name": "Perez", "phone": "5492915650870", "whatsapp_user": None}]
+            elif "livre_driver_accounts" in sql:
+                self.rows = []
+            else:
+                self.rows = [{"id": 577, "status": "completed", "passenger_name": "Fabio Perez", "whatsapp_user": None, "origen": "Tucuman 151", "destino": "Lainez 871", "driver_name": "PEREZ FABIO ARIEL", "fare": 11090, "tracking_message_status": "delivered", "tracking_message_sent_at": None, "created_at": "2026-11-30", "updated_at": "2026-11-30"}]
+        def fetchall(self): return self.rows
+        def fetchone(self): return self.rows[0] if self.rows else None
+
+    class FakeContext:
+        def __enter__(self): return FakeCursor()
+        def __exit__(self, *args): pass
+
+    monkeypatch.setattr(chat_router, "get_cursor", lambda: FakeContext())
+    first = chat_router._direct_operational_reply("quién es Fabio Pérez")
+    follow_up = chat_router._direct_operational_reply("¿y cuál fue su último viaje?")
+    assert first is not None
+    assert follow_up is not None
+    assert "Viaje 577" in follow_up

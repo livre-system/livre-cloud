@@ -271,7 +271,7 @@ def _is_person_operational_query(low: str) -> bool:
     return any(token in low for token in ("quien", "quién", "chofer", "conductor", "cliente", "viaje", "viajes", "historial", "último", "ultimo"))
 
 
-def _person_operational_reply(text: str, low: str, cur) -> str | None:
+def _person_operational_reply(text: str, low: str, cur, chat_id: str | None = None) -> str | None:
     words = _person_search_words(text)
     excluded_name_only_queries = ("modelo", "vehículo", "vehiculo", "empresa", "tarifa", "precio", "cotiza")
     if not _is_person_operational_query(low) and (len(words) < 2 or any(token in low for token in excluded_name_only_queries)):
@@ -375,16 +375,27 @@ def _person_operational_reply(text: str, low: str, cur) -> str | None:
                 f"{trip['origen']} → {trip['destino']}; tarifa={trip['fare'] or '—'}; "
                 f"tracking={trip['tracking_message_status'] or '—'}; fecha={trip['created_at']}"
             )
-    elif trips:
-        trip = trips[0]
-        lines.append(f"Último viaje relacionado: Viaje {trip['id']} ({trip['status']}), {trip['origen']} → {trip['destino']}, fecha={trip['created_at']}.")
+    if chat_id:
+        context = {"entity_type": "person", "entity_name": " ".join(words), "passenger_ids": [p["id"] for p in passengers if p.get("id")], "driver_ids": [d["user_id"] for d in drivers if d.get("user_id")], "trip_ids": [t["id"] for t in trips if t.get("id")], "last_query_type": "last_trip" if wants_last else "identity"}
+        try:
+            repo.save_operational_context(chat_id, context)
+        except Exception:
+            pass
     return "\n".join(lines)
 
 
-def _direct_operational_reply(query: str, request: Request | None = None) -> str | None:
-    """Respuestas deterministas para preguntas que no deben quedar a criterio del LLM."""
+def _direct_operational_reply(query: str, request: Request | None = None, chat_id: str | None = None) -> str | None:
+    """Respuestas deterministas; conserva entidad operativa para referencias futuras."""
     text = str(query or '').strip()
     low = text.casefold()
+    if chat_id and any(token in low for token in ("su último", "su ultimo", "ese viaje", "el anterior", "esa persona")):
+        try:
+            context = repo.get_operational_context(chat_id)
+            if context and context.get("entity_name"):
+                text = f"{context['entity_name']} {text}"
+                low = text.casefold()
+        except Exception:
+            pass
     quote_reply = _quote_reply_from_query(text, request)
     if quote_reply:
         return quote_reply
@@ -393,7 +404,7 @@ def _direct_operational_reply(query: str, request: Request | None = None) -> str
             passenger_reply = None
             if 'clima' in low or 'tiempo' in low and 'empresa' not in low:
                 return 'No tengo una herramienta meteorológica conectada. No voy a inventar el clima.'
-            person_reply = _person_operational_reply(text, low, cur)
+            person_reply = _person_operational_reply(text, low, cur, chat_id=chat_id)
             if person_reply:
                 return person_reply
             if 'hoy' in low and ('viaje' in low or 'viajes' in low):
@@ -862,8 +873,10 @@ def chat(body: ChatRequest, user: dict = Depends(require_auth)):
         # Resolver consultas verificables antes de guardar/meter contexto en el LLM.
         last_user_msg = body.messages[-1] if body.messages else None
         query = last_user_msg.content if last_user_msg else ""
-        early_direct = _direct_operational_reply(query)
+        early_direct = _direct_operational_reply(query, chat_id=chat_id)
         if early_direct:
+            repo.save_message(chat_id, "user", query)
+            save_message_to_memory(user["id"], "user", query, chat_id)
             repo.save_message(chat_id, "assistant", early_direct)
             save_message_to_memory(user["id"], "assistant", early_direct, chat_id)
             return {"reply": early_direct, "chat_id": chat_id}
@@ -886,7 +899,7 @@ def chat(body: ChatRequest, user: dict = Depends(require_auth)):
         ]
         logging.getLogger(__name__).info("[CHAT DEBUG] prompt_chars=%d message_chars=%d messages=%d provider=%s", len(system_prompt), sum(len(m["content"]) for m in chat_messages), len(chat_messages), body.provider)
         messages = [{"role": "system", "content": system_prompt}] + chat_messages
-        direct_reply = _direct_operational_reply(query)
+        direct_reply = _direct_operational_reply(query, chat_id=chat_id)
         deterministic = direct_reply or _deterministic_reply(query)
         if deterministic:
             reply = deterministic
@@ -930,7 +943,7 @@ def chat_stream(body: ChatRequest, user: dict = Depends(require_auth)):
         # Resolver consultas verificables antes de guardar/meter contexto en el LLM.
         last_user_msg = body.messages[-1] if body.messages else None
         query = last_user_msg.content if last_user_msg else ""
-        early_direct = _direct_operational_reply(query)
+        early_direct = _direct_operational_reply(query, chat_id=chat_id)
         if early_direct:
             def direct_stream():
                 repo.save_message(chat_id, "user", query)
@@ -959,7 +972,7 @@ def chat_stream(body: ChatRequest, user: dict = Depends(require_auth)):
         ]
         logging.getLogger(__name__).info("[CHAT DEBUG] prompt_chars=%d message_chars=%d messages=%d provider=%s", len(system_prompt), sum(len(m["content"]) for m in chat_messages), len(chat_messages), body.provider)
         messages = [{"role": "system", "content": system_prompt}] + chat_messages
-        direct_reply = _direct_operational_reply(query)
+        direct_reply = _direct_operational_reply(query, chat_id=chat_id)
         deterministic = direct_reply or _deterministic_reply(query)
         llm = None if deterministic else get_llm_provider(body.provider)
 

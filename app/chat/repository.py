@@ -35,6 +35,17 @@ def ensure_tables():
                 );
 
                 CREATE INDEX IF NOT EXISTS idx_messages_chat_id ON chat_messages(chat_id);
+
+                CREATE TABLE IF NOT EXISTS chat_operational_context (
+                    chat_id UUID PRIMARY KEY REFERENCES chats(chat_id) ON DELETE CASCADE,
+                    entity_type TEXT,
+                    entity_name TEXT,
+                    passenger_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+                    driver_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+                    trip_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+                    last_query_type TEXT,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                );
             """)
         conn.commit()
 
@@ -117,7 +128,40 @@ def delete_all_chats(user_id: str) -> int:
     return count
 
 
-# ── Messages ─────────────────────────────────────────────────────────────────
+def save_operational_context(chat_id: str, context: dict):
+    """Persiste la entidad operativa resuelta para resolver referencias futuras."""
+    import json
+    with _conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO chat_operational_context
+                    (chat_id, entity_type, entity_name, passenger_ids, driver_ids, trip_ids, last_query_type)
+                VALUES (%s, %s, %s, %s::jsonb, %s::jsonb, %s::jsonb, %s)
+                ON CONFLICT (chat_id) DO UPDATE SET
+                    entity_type = EXCLUDED.entity_type,
+                    entity_name = EXCLUDED.entity_name,
+                    passenger_ids = EXCLUDED.passenger_ids,
+                    driver_ids = EXCLUDED.driver_ids,
+                    trip_ids = EXCLUDED.trip_ids,
+                    last_query_type = EXCLUDED.last_query_type,
+                    updated_at = NOW()
+                """,
+                (chat_id, context.get("entity_type"), context.get("entity_name"),
+                 json.dumps(context.get("passenger_ids", [])), json.dumps(context.get("driver_ids", [])),
+                 json.dumps(context.get("trip_ids", [])), context.get("last_query_type")),
+            )
+        conn.commit()
+
+
+def get_operational_context(chat_id: str) -> dict | None:
+    with _conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT * FROM chat_operational_context WHERE chat_id = %s", (chat_id,))
+            row = cur.fetchone()
+    return dict(row) if row else None
+
+
 
 def save_message(chat_id: str, role: str, content: str):
     encrypted = encrypt(content)
