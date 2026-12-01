@@ -1687,6 +1687,24 @@ def delete_live_vehicle_owner(owner_id: int, user: dict = Depends(_require_crm_o
     return {"id": row["id"], "deleted": True, "source": "livre-cloud"}
 
 
+@router.get("/vehicles/{vehicle_id}")
+def live_vehicle_detail(vehicle_id: int, user: dict = Depends(_require_crm_operator), cur=Depends(get_cursor_dep)):
+    cur.execute("SELECT * FROM livre_crm_vehicles WHERE id = %s", (vehicle_id,))
+    row = cur.fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Vehículo no encontrado en Livre Cloud")
+    return {**dict(row), "source": "livre-cloud"}
+
+
+@router.delete("/vehicles/{vehicle_id}")
+def delete_live_vehicle(vehicle_id: int, user: dict = Depends(_require_crm_operator), cur=Depends(get_cursor_dep)):
+    cur.execute("DELETE FROM livre_crm_vehicles WHERE id = %s RETURNING id", (vehicle_id,))
+    row = cur.fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Vehículo no encontrado en Livre Cloud")
+    return {"id": row["id"], "deleted": True, "source": "livre-cloud"}
+
+
 @router.put("/vehicles/{vehicle_id}")
 def update_live_vehicle(vehicle_id: int, payload: dict = Body(...), user: dict = Depends(_require_crm_operator), cur=Depends(get_cursor_dep)):
     card = payload.get("identificationCard") or payload
