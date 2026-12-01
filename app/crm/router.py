@@ -1083,6 +1083,29 @@ def live_drivers(
     )
 
 
+@router.delete("/drivers/{driver_user_id}")
+def delete_live_driver(driver_user_id: str, user: dict = Depends(_require_crm_operator), cur=Depends(get_cursor_dep)):
+    cur.execute("DELETE FROM livre_users WHERE id = %s RETURNING id", (str(driver_user_id),))
+    row = cur.fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Chofer no encontrado en Livre Cloud")
+    return {"id": row["id"], "deleted": True, "source": "livre-cloud"}
+
+
+@router.put("/drivers/{driver_user_id}")
+def update_live_driver(driver_user_id: str, payload: dict = Body(...), user: dict = Depends(_require_crm_operator), cur=Depends(get_cursor_dep)):
+    first_name = str(payload.get("firstName", "")).strip()
+    last_name = str(payload.get("lastName", "")).strip()
+    if not first_name or not last_name:
+        raise HTTPException(status_code=422, detail="Nombre y apellido son obligatorios")
+    cur.execute("UPDATE livre_users SET name=%s, email=%s, updated_at=NOW() WHERE id=%s RETURNING id, name, email", (f"{first_name} {last_name}", payload.get("driverUserEmail") or payload.get("email"), str(driver_user_id)))
+    row = cur.fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Chofer no encontrado en Livre Cloud")
+    cur.execute("UPDATE livre_crm_driver_profiles SET dni=%s, city=%s, phone_number=%s, raw_payload=%s::jsonb, updated_at=NOW() WHERE driver_user_id=%s", (payload.get("dni"), payload.get("city"), payload.get("phoneNumber") or payload.get("phone"), json.dumps(payload), str(driver_user_id)))
+    return {**dict(row), "id": str(row["id"]), "updated": True, "source": "livre-cloud"}
+
+
 @router.get("/drivers/{driver_user_id}/detail")
 def live_driver_detail(driver_user_id: str, user: dict = Depends(_require_crm_operator), cur=Depends(get_cursor_dep)):
     """Detalle del conductor según el registro propio de Livre."""
