@@ -648,6 +648,10 @@ def chat_stream(body: ChatRequest, user: dict = Depends(require_auth)):
         logging.getLogger(__name__).exception("Error en /chat/stream")
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Error interno del servidor")
 
+@router.get("/verified")
+def verified_operational_query(query: str, user: dict = Depends(require_auth)):
+    """Consulta canónica para evitar que el LLM invente respuestas operativas."""
+    return {"reply": _direct_operational_reply(query), "source": "livre-cloud"}
 
 
 @router.get("/debug/memory")
