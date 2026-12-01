@@ -508,6 +508,11 @@ def chat(body: ChatRequest, user: dict = Depends(require_auth)):
                 repo.update_chat_title(chat_id, user["id"], auto_title)
 
         query = last_user_msg.content if last_user_msg else ""
+        early_direct = _direct_operational_reply(query)
+        if early_direct:
+            repo.save_message(chat_id, "assistant", early_direct)
+            save_message_to_memory(user["id"], "assistant", early_direct, chat_id)
+            return {"reply": early_direct, "chat_id": chat_id}
         system_prompt = _build_system_prompt(user["id"], query, chat_id)
         import logging
         chat_messages = [
@@ -569,6 +574,15 @@ def chat_stream(body: ChatRequest, user: dict = Depends(require_auth)):
                 repo.update_chat_title(chat_id, user["id"], auto_title)
 
         query = last_user_msg.content if last_user_msg else ""
+        early_direct = _direct_operational_reply(query)
+        if early_direct:
+            def direct_stream():
+                repo.save_message(chat_id, "assistant", early_direct)
+                save_message_to_memory(user["id"], "assistant", early_direct, chat_id)
+                yield f"data: {early_direct.replace(chr(10), chr(92) + 'n')}\n\n"
+                yield f"data: [CHAT_ID] {chat_id}\n\n"
+                yield "data: [DONE]\n\n"
+            return StreamingResponse(direct_stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
         system_prompt = _build_system_prompt(user["id"], query, chat_id)
         import logging
         chat_messages = [
