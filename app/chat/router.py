@@ -386,7 +386,7 @@ def _person_operational_reply(text: str, low: str, cur, chat_id: str | None = No
 
 def _livi_health_reply(query: str) -> str | None:
     low = str(query or '').casefold()
-    if not any(term in low for term in ("inconsistencias", "inconsistencia", "salud de livi", "salud de la livi", "qué no cierra", "que no cierra", "alertas operativas")):
+    if not any(term in low for term in ("inconsistencias", "inconsistencia", "salud de livi", "salud de la livi", "qué no cierra", "que no cierra", "alertas operativas", "alertas de livi", "panel de alertas")):
         return None
     findings: list[str] = []
     with get_cursor() as cur:
