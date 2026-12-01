@@ -165,7 +165,9 @@ def _direct_operational_reply(query: str) -> str | None:
                 cur.execute("SELECT COUNT(*) AS total FROM livre_crm_vehicles")
                 vehicles = cur.fetchone()['total']
                 return f"Datos reales disponibles: {trips} viajes registrados, {drivers} cuentas de chofer activas, {passengers} clientes CRM y {vehicles} vehículos CRM. No tengo balances financieros si no están registrados en una fuente contable conectada."
-    except Exception:
+    except Exception as exc:
+        import logging
+        logging.getLogger(__name__).exception("LIVI direct operational query failed: %s", exc)
         return None
     return None
 
@@ -512,7 +514,8 @@ def chat(body: ChatRequest, user: dict = Depends(require_auth)):
         ]
         logging.getLogger(__name__).info("[CHAT DEBUG] prompt_chars=%d message_chars=%d messages=%d provider=%s", len(system_prompt), sum(len(m["content"]) for m in chat_messages), len(chat_messages), body.provider)
         messages = [{"role": "system", "content": system_prompt}] + chat_messages
-        deterministic = _direct_operational_reply(query) or _deterministic_reply(query)
+        direct_reply = _direct_operational_reply(query)
+        deterministic = direct_reply or _deterministic_reply(query)
         if deterministic:
             reply = deterministic
         else:
@@ -572,7 +575,8 @@ def chat_stream(body: ChatRequest, user: dict = Depends(require_auth)):
         ]
         logging.getLogger(__name__).info("[CHAT DEBUG] prompt_chars=%d message_chars=%d messages=%d provider=%s", len(system_prompt), sum(len(m["content"]) for m in chat_messages), len(chat_messages), body.provider)
         messages = [{"role": "system", "content": system_prompt}] + chat_messages
-        deterministic = _direct_operational_reply(query) or _deterministic_reply(query)
+        direct_reply = _direct_operational_reply(query)
+        deterministic = direct_reply or _deterministic_reply(query)
         llm = None if deterministic else get_llm_provider(body.provider)
 
         full_reply = []
