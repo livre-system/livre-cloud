@@ -502,7 +502,12 @@ def _direct_operational_reply(query: str, request: Request | None = None, chat_i
                     except Exception:
                         pass
                 return "\n".join(lines)
-            if any(term in low for term in ("cancelación", "cancelacion", "cancelaciones", "cancelled", "canceled")):
+            if any(term in low for term in ("crear un viaje", "crear viaje", "podés crear", "podes crear", "puedes crear", "nuevo viaje")):
+                missing = []
+                if not any(key in low for key in ("desde", "origen")): missing.append("origen")
+                if not any(key in low for key in ("hasta", "destino", "llega")): missing.append("destino")
+                if not any(key in low for key in ("cliente", "pasajero", "número", "numero")): missing.append("cliente o número de WhatsApp")
+                return "Sí, puedo preparar el viaje, pero todavía no lo voy a crear sin confirmación. Necesito: " + ", ".join(missing) + ". Cuando estén esos datos te muestro una propuesta para confirmar."
                 whatsapp_only = any(term in low for term in ("whatsapp", "número", "numero", "números", "numeros"))
                 cur.execute("""
                     SELECT t.id, t.status, t.whatsapp_user, t.whatsapp_user_id, t.conversation_id,
