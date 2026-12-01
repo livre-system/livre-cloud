@@ -427,6 +427,25 @@ def _direct_operational_reply(query: str, request: Request | None = None, chat_i
     """Respuestas deterministas; conserva entidad operativa para referencias futuras."""
     text = str(query or '').strip()
     low = text.casefold()
+    if any(term in low for term in ("primer viaje", "primer viaje de la empresa", "primer viaje desde siempre")):
+        with get_cursor() as first_cur:
+            first_cur.execute("""
+                SELECT id, status, passenger_name, origen, destino, fare, created_at,
+                       COALESCE(tracking_driver_name, '') AS driver_name
+                FROM livi_trips
+                ORDER BY created_at ASC NULLS LAST, id ASC
+                LIMIT 1
+            """)
+            first_trip = first_cur.fetchone()
+        if not first_trip:
+            return "No hay viajes registrados en la base de datos de Livre."
+        return (
+            f"El primer viaje registrado de la empresa fue el viaje {first_trip['id']}: "
+            f"{first_trip['origen']} → {first_trip['destino']}; "
+            f"pasajero={_safe_person_label(first_trip['passenger_name'])}; "
+            f"chofer={first_trip['driver_name'] or 'sin asignar'}; "
+            f"estado={first_trip['status']}; fecha={first_trip['created_at']}."
+        )
     if chat_id and any(token in low for token in ("su último", "su ultimo", "ese viaje", "el anterior", "esa persona", "por qué", "por que", "qué pasó", "que paso", "desde qué", "desde que", "qué le avisaron", "que le avisaron")):
         try:
             context = repo.get_operational_context(chat_id)
