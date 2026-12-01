@@ -1,4 +1,6 @@
-from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Form
+from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Form, Request
+from pydantic import BaseModel, Field
+from typing import Literal
 from fastapi.responses import StreamingResponse, Response
 from app.core.jwt import require_auth
 from app.voice.factory import get_voice_provider
@@ -9,14 +11,26 @@ from app.compiler.style_compiler import compile_style_context
 from app.memory.service import read_user_memory, save_message_to_memory
 from app.memory.repository import search_memory_by_embedding
 from app.memory.structured_ingestion import search_structured_knowledge
-from app.core.database import get_cursor
+from app.core.database import get_cursor, get_cursor_dep
 from app.core.encryption import decrypt
 from app.chat.models import ChatRequest, SynthesizeRequest
+from app.chat.actions import make_proposal, read_proposal, require_text, require_money
+from app.mobility.router import request_trip
+from app.mobility.schemas import TripRequest
 import app.chat.repository as repo
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 
 
+class LiviActionPreview(BaseModel):
+    action_type: Literal["create_trip"]
+    payload: dict = Field(default_factory=dict)
+    chat_id: str | None = None
+
+
+class LiviActionConfirm(BaseModel):
+    proposal: str = Field(min_length=20)
+    chat_id: str | None = None
 
 
 def _get_all_memory(user_id: str, chat_id: str | None = None, max_chars: int = 12000) -> str:
@@ -171,7 +185,9 @@ def _build_system_prompt(user_id: str, query: str = "", chat_id: str | None = No
         + "Cuando pregunte por números, viajes, estados, choferes, mensajes, comisiones o pagos, respondé usando esos datos concretos y aclarando el período o alcance disponible. "
         + "Nunca digas que no tenés acceso a la información interna si la respuesta está en 'Datos operativos actuales' o 'Contexto operativo relevante'. "
         + "No des consejos generales por defecto: primero respondé exactamente la pregunta; sólo proponé mejoras si el usuario las pide. "
-        + "Si un dato no está incluido, decí qué dato falta y no lo inventes.\n\n"
+        + "Si el usuario pide crear un viaje, no digas que no podés: solicitá los datos faltantes (origen, destino, cliente y tarifa) y prepará una propuesta; nunca ejecutes sin confirmación explícita.\n"
+        + "Una propuesta de acción debe terminar con una línea JSON válida en este formato: LIVI_ACTION_PROPOSAL {\"action_type\":\"create_trip\",\"payload\":{...}}. No afirmes que la acción ya fue ejecutada.\n"
+        + "Para enviar WhatsApp, por ahora sólo informá que requiere una acción aprobada y confirmación; nunca inventes un envío exitoso.\n"
         + "Regla de preservación de transcripciones de LIVI:\n"
         + "Conservá cada transcripción del usuario literalmente, sin corregir, resumir ni reformular sus palabras. "
         + "Si agregás interpretación, análisis o una decisión, escribila debajo en un bloque separado titulado 'Conclusión'. "
@@ -191,7 +207,41 @@ def _get_fallback_provider(provider_name: str):
     return None
 
 
-# ── Chats CRUD ────────────────────────────────────────────────────────────────
+# ── Acciones de LIVI ──────────────────────────────────────────────────────────
+
+@router.post("/actions/preview")
+def livi_action_preview(body: LiviActionPreview, user: dict = Depends(require_auth)):
+    if body.action_type != "create_trip":
+        raise HTTPException(status_code=422, detail="Acción no soportada")
+    payload = dict(body.payload)
+    origin = require_text(payload, "origin", 3, 240)
+    destination = require_text(payload, "destination", 3, 240)
+    passenger = require_text(payload, "passenger", 2, 120)
+    fare = require_money(payload)
+    normalized = {
+        "origin": origin,
+        "destination": destination,
+        "passenger": passenger,
+        "whatsapp_user": require_text(payload, "whatsapp_user", 2, 120),
+        "fare": str(fare),
+        "service_type_id": int(payload.get("service_type_id") or 1),
+        "activity_type": "real",
+        "scheduled_at": payload.get("scheduled_at"),
+    }
+    proposal = make_proposal("create_trip", normalized, user["id"], body.chat_id)
+    return {"action_id": proposal, "action_type": "create_trip", "summary": f"Crear viaje para {passenger}: {origin} → {destination} por ARS {fare}", "payload": normalized, "requires_confirmation": True}
+
+
+@router.post("/actions/confirm")
+def livi_action_confirm(body: LiviActionConfirm, request: Request, user: dict = Depends(require_auth), cur=Depends(get_cursor_dep)):
+    proposal = read_proposal(body.proposal, user["id"], body.chat_id)
+    if proposal["action_type"] != "create_trip":
+        raise HTTPException(status_code=422, detail="Acción no soportada")
+    payload = proposal["payload"]
+    trip = request_trip(TripRequest(**payload), request, cur, user=None)
+    return {"ok": True, "action_type": "create_trip", "trip": trip.model_dump() if hasattr(trip, "model_dump") else trip}
+
+
 
 @router.get("/list")
 def list_chats(user: dict = Depends(require_auth)):
