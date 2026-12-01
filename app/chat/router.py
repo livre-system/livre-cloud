@@ -147,13 +147,29 @@ def _direct_operational_reply(query: str) -> str | None:
             if 'chofer' in low or 'conductor' in low or 'fabio' in low:
                 search_term = re.sub(r"\b(choferes?|conductores?|datos|tenes|tienes|de|la|los|las|ubicación|ubicacion|actual|quien|quién|es|el|y)\b", " ", text, flags=re.IGNORECASE).strip()
                 term = f"%{search_term or '%'}%"
-                cur.execute("""
+                search_words = [word for word in search_term.split() if len(word) > 1]
+                if len(search_words) >= 2:
+                    driver_where = " AND ".join(["u.name ILIKE %s"] * len(search_words))
+                    driver_params = [f"%{word}%" for word in search_words]
+                else:
+                    driver_where = "u.name ILIKE %s OR u.username ILIKE %s"
+                    driver_params = [term, term]
+                cur.execute(f"""
                     SELECT u.name, u.username, a.operational_status, a.current_latitude, a.current_longitude, a.location_updated_at
                     FROM livre_driver_accounts a JOIN livre_users u ON u.id = a.user_id
-                    WHERE u.name ILIKE %s OR u.username ILIKE %s
+                    WHERE {driver_where}
                     ORDER BY u.name LIMIT 50
-                """, (term, term))
+                """, driver_params)
                 drivers = cur.fetchall()
+                if not drivers and search_words:
+                    cur.execute("""
+                        SELECT DISTINCT tracking_driver_name AS name
+                        FROM livi_trips
+                        WHERE tracking_driver_name IS NOT NULL
+                          AND tracking_driver_name ILIKE ALL(%s)
+                        ORDER BY tracking_driver_name LIMIT 50
+                    """, ([f"%{word}%" for word in search_words],))
+                    drivers = [{"name": row["name"], "username": None, "operational_status": "registrado en viajes", "location_updated_at": None} for row in cur.fetchall()]
                 if drivers:
                     return '\n'.join([f"Encontré {len(drivers)} chofer(es):"] + [f"- {d['name'] or d['username']}; estado={d['operational_status']}; GPS={'actual' if d['location_updated_at'] else 'sin registro'}; última ubicación={d['location_updated_at'] or '—'}" for d in drivers])
             if 'vehículo' in low or 'vehiculos' in low or 'vehículos' in low:
