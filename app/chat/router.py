@@ -1,3 +1,5 @@
+import re
+
 from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Form, Request
 from pydantic import BaseModel, Field
 from typing import Literal
@@ -106,6 +108,8 @@ def _get_operational_context(query: str = "") -> str:
     matched_trips = []
     matched_drivers = []
     matched_passengers = []
+    detail_events = []
+    detail_messages = []
     search_text = ""
     try:
         with get_cursor() as cur:
@@ -208,6 +212,24 @@ def _get_operational_context(query: str = "") -> str:
                     ORDER BY id DESC LIMIT 25
                 """, [term] * 4)
                 matched_passengers = cur.fetchall()
+                trip_ids = {int(row['id']) for row in matched_trips if row.get('id') is not None}
+                explicit_trip = re.search(r"(?:viaje|trip)?\s*#?\s*(\d{1,8})\b", search_text, re.IGNORECASE)
+                if explicit_trip:
+                    trip_ids.add(int(explicit_trip.group(1)))
+                if trip_ids:
+                    ids = list(trip_ids)
+                    cur.execute("""
+                        SELECT trip_id, actor_role, event_type, previous_status, new_status, created_at, metadata
+                        FROM livre_trip_audit_events WHERE trip_id = ANY(%s)
+                        ORDER BY created_at ASC, id ASC LIMIT 200
+                    """, (ids,))
+                    detail_events = cur.fetchall()
+                    cur.execute("""
+                        SELECT trip_id, channel, sender_role, body, created_at
+                        FROM livre_trip_messages WHERE trip_id = ANY(%s)
+                        ORDER BY created_at ASC, id ASC LIMIT 200
+                    """, (ids,))
+                    detail_messages = cur.fetchall()
         lines.insert(1, f"Choferes registrados: {driver_totals.get('total', 0)}; mensajes: {message_total.get('total', 0)}; registros de comisiones: {commission_total.get('total', 0)}")
         lines.append("Directorio de choferes:")
         lines.extend(f"- {driver['name'] or driver['username'] or 'Sin nombre'}; estado={driver['operational_status'] or 'sin estado'}; activo={driver['active']}" for driver in drivers)
@@ -220,6 +242,9 @@ def _get_operational_context(query: str = "") -> str:
             lines.extend(f"- viaje={trip['id']}; estado={trip['status']}; pasajero={trip['passenger_name'] or '—'}; whatsapp={trip['whatsapp_user'] or '—'}; origen={trip['origen']}; destino={trip['destino']}; chofer={trip['driver_name'] or 'sin asignar'}; tarifa={trip['fare'] or '—'}; tracking={trip['tracking_message_status'] or '—'}; tracking_enviado={trip['tracking_message_sent_at'] or 'no'}" for trip in matched_trips)
             lines.extend(f"- chofer={driver['name'] or driver['username']}; estado={driver['operational_status'] or '—'}; activo={driver['active']}" for driver in matched_drivers)
             lines.extend(f"- cliente={passenger['first_name']} {passenger['last_name']}; whatsapp={passenger['whatsapp_user'] or passenger['phone'] or '—'}" for passenger in matched_passengers)
+            lines.append("Línea temporal de los viajes encontrados:")
+            lines.extend(f"- viaje={event['trip_id']}; {event['created_at']}; {event['event_type']}; {event['previous_status'] or '—'}→{event['new_status'] or '—'}; actor={event['actor_role'] or '—'}; detalle={event['metadata'] or {}}" for event in detail_events)
+            lines.extend(f"- viaje={message['trip_id']}; {message['created_at']}; {message['channel']}; {message['sender_role']}: {str(message['body'] or '')[:500]}" for message in detail_messages)
         return "\n".join(lines)
     except Exception as exc:
         import logging
