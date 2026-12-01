@@ -166,6 +166,7 @@ def _direct_operational_reply(query: str) -> str | None:
                 return f"Datos reales disponibles: {trips} viajes registrados, {drivers} cuentas de chofer activas, {passengers} clientes CRM y {vehicles} vehículos CRM. No tengo balances financieros si no están registrados en una fuente contable conectada."
     except Exception as exc:
         import logging
+        print(f"LIVI direct operational query failed: {type(exc).__name__}: {exc}", flush=True)
         logging.getLogger(__name__).exception("LIVI direct operational query failed: %s", exc)
         return None
     return None
