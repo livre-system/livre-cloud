@@ -388,11 +388,14 @@ def _direct_operational_reply(query: str, request: Request | None = None, chat_i
     """Respuestas deterministas; conserva entidad operativa para referencias futuras."""
     text = str(query or '').strip()
     low = text.casefold()
-    if chat_id and any(token in low for token in ("su último", "su ultimo", "ese viaje", "el anterior", "esa persona")):
+    if chat_id and any(token in low for token in ("su último", "su ultimo", "ese viaje", "el anterior", "esa persona", "por qué", "por que", "qué pasó", "que paso", "desde qué", "desde que", "qué le avisaron", "que le avisaron")):
         try:
             context = repo.get_operational_context(chat_id)
             if context and context.get("entity_name"):
                 text = f"{context['entity_name']} {text}"
+                low = text.casefold()
+            elif context and context.get("trip_ids"):
+                text = f"viaje {context['trip_ids'][0]} {text}"
                 low = text.casefold()
         except Exception:
             pass
@@ -441,6 +444,11 @@ def _direct_operational_reply(query: str, request: Request | None = None, chat_i
                 lines.extend(f"- {event['created_at']}: {event['event_type']}; {event['previous_status'] or '—'} → {event['new_status'] or '—'}; actor={event['actor_role'] or '—'}; detalle={event['metadata'] or {}}" for event in events)
                 lines.append(f"Mensajes registrados ({len(messages)}):")
                 lines.extend(f"- {message['created_at']}: canal={message['channel']}; emisor={message['sender_role']}; {str(message['body'] or '')[:500]}" for message in messages)
+                context = {"entity_type": "trip", "entity_name": f"Viaje {trip_id}", "passenger_ids": [], "driver_ids": [], "trip_ids": [trip_id], "last_query_type": "trip_timeline"}
+                try:
+                    repo.save_operational_context(chat_id, context)
+                except Exception:
+                    pass
                 return "\n".join(lines)
             if any(term in low for term in ("cancelación", "cancelacion", "cancelaciones", "cancelled", "canceled")):
                 whatsapp_only = any(term in low for term in ("whatsapp", "número", "numero", "números", "numeros"))
