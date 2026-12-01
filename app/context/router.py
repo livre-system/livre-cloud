@@ -362,6 +362,19 @@ def update_title(chat_id: str, body: dict, user: dict = Depends(require_auth)):
     return {"ok": True}
 
 
+@router.delete("/all")
+def delete_all_chats(user: dict = Depends(require_auth)):
+    with get_cursor() as cur:
+        cur.execute("""
+            DELETE FROM memory_rows WHERE document_id IN (
+                SELECT id FROM memory_documents WHERE user_id = %s AND chat_id IS NOT NULL
+            )
+        """, (user["id"],))
+        cur.execute("DELETE FROM memory_documents WHERE user_id = %s AND chat_id IS NOT NULL", (user["id"],))
+    deleted = repo.delete_all_chats(user["id"])
+    return {"ok": True, "deleted": deleted}
+
+
 @router.delete("/{chat_id}")
 def delete_chat(chat_id: str, user: dict = Depends(require_auth)):
     """Elimina un chat, todos sus mensajes y sus documentos de memoria."""
