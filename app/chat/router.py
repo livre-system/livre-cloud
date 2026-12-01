@@ -102,7 +102,7 @@ def _search_memory(user_id: str, query: str, chat_id: str | None = None) -> str:
 
 def _deterministic_reply(query: str) -> str | None:
     text = str(query or '').strip().casefold()
-    if re.search(r"\b(pod[eé]s|puede|podr[ií]a|crear|cre[aá])\b", text) and re.search(r"\b(viaje|viajes|pedido)\b", text):
+    if "viaje" in text and any(token in text for token in ("crear", "podes", "podés", "puede", "podría")):
         return ("Sí, puedo preparar y crear un viaje desde este dashboard. "
                 "Para hacerlo necesito origen, destino, cliente y tarifa; si no indicás la tarifa, la calculo. "
                 "Te voy a mostrar el resumen y sólo se crea cuando escribas **confirmo**.")
