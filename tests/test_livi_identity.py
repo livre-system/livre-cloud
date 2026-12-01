@@ -1,5 +1,5 @@
 from app.chat import router as chat_router
-from app.chat.router import _address_variants, _fuzzy_name_match, _person_search_words
+from app.chat.router import _address_variants, _fuzzy_name_match, _person_search_words, _safe_person_label
 
 
 def test_fuzzy_name_match_accepts_reasonable_typo_and_reordered_name():
@@ -17,6 +17,11 @@ def test_livi_address_variants_cover_common_lainez_typo():
 def test_livi_person_search_words_ignore_operational_question_noise():
     assert _person_search_words("qué viajes hizo Fabio Pérez?") == ["fabio", "perez"]
     assert _person_search_words("Fabio Pérez es chofer?") == ["fabio", "perez"]
+
+
+def test_livi_masks_phone_like_passenger_labels_and_hides_synthetic_web_label():
+    assert _safe_person_label("5492915650870") == "54*********70"
+    assert _safe_person_label("Pasajero web") == "—"
 
 
 def test_livi_quotes_trip_price_instead_of_searching_existing_trip(monkeypatch):

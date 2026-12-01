@@ -137,6 +137,16 @@ def _safe_phone(value: str | None) -> str:
     return f"{digits[:2]}{'*' * max(0, len(digits) - 4)}{digits[-2:]}"
 
 
+def _safe_person_label(value: str | None) -> str:
+    text = str(value or "").strip()
+    if not text or text.casefold() in {"pasajero web", "web-test", "web"}:
+        return "—"
+    digits = re.sub(r"\D", "", text)
+    if len(digits) >= 7 and len(digits) >= max(7, len(text.replace(" ", "")) - 2):
+        return _safe_phone(text)
+    return text
+
+
 def _extract_quote_addresses(query: str) -> tuple[str, str] | None:
     text = re.sub(r"\s+", " ", str(query or "")).strip(" ¿?!.\t\n")
     if not re.search(r"\b(cu[aá]nto|cuanto|cotiz|tarifa|precio)\b", text, re.IGNORECASE):
@@ -262,9 +272,10 @@ def _is_person_operational_query(low: str) -> bool:
 
 
 def _person_operational_reply(text: str, low: str, cur) -> str | None:
-    if not _is_person_operational_query(low):
-        return None
     words = _person_search_words(text)
+    excluded_name_only_queries = ("modelo", "vehículo", "vehiculo", "empresa", "tarifa", "precio", "cotiza")
+    if not _is_person_operational_query(low) and (len(words) < 2 or any(token in low for token in excluded_name_only_queries)):
+        return None
     if not words:
         return None
     if any(word in {"hoy", "ultimos", "ultimas", "últimos", "últimas"} for word in words):
@@ -360,7 +371,7 @@ def _person_operational_reply(text: str, low: str, cur) -> str | None:
             channel = "WhatsApp" if trip.get("whatsapp_user") else "Dashboard/web"
             lines.append(
                 f"- Viaje {trip['id']}: {trip['status']}; canal={channel}; "
-                f"pasajero={trip['passenger_name'] or '—'}; chofer={trip['driver_name'] or 'sin asignar'}; "
+                f"pasajero={_safe_person_label(trip.get('passenger_name'))}; chofer={trip['driver_name'] or 'sin asignar'}; "
                 f"{trip['origen']} → {trip['destino']}; tarifa={trip['fare'] or '—'}; "
                 f"tracking={trip['tracking_message_status'] or '—'}; fecha={trip['created_at']}"
             )
