@@ -108,6 +108,16 @@ def _direct_operational_reply(query: str) -> str | None:
         with get_cursor() as cur:
             if 'clima' in low or 'tiempo' in low and 'empresa' not in low:
                 return 'No tengo una herramienta meteorológica conectada. No voy a inventar el clima.'
+            if 'hoy' in low and ('viaje' in low or 'viajes' in low):
+                cur.execute("""
+                    SELECT id, status, whatsapp_user, origen, destino, created_at
+                    FROM livi_trips
+                    WHERE created_at AT TIME ZONE 'America/Argentina/Buenos_Aires' >= (CURRENT_TIMESTAMP AT TIME ZONE 'America/Argentina/Buenos_Aires')::date
+                      AND created_at AT TIME ZONE 'America/Argentina/Buenos_Aires' < ((CURRENT_TIMESTAMP AT TIME ZONE 'America/Argentina/Buenos_Aires')::date + INTERVAL '1 day')
+                    ORDER BY created_at DESC, id DESC LIMIT 50
+                """)
+                rows = cur.fetchall()
+                return '\n'.join([f"Encontré {len(rows)} viaje(s) de hoy:"] + [f"- Viaje {row['id']}: {row['status']}; origen del pedido={'WhatsApp' if row['whatsapp_user'] else 'Dashboard/web'}; {row['origen']} → {row['destino']}; fecha={row['created_at']}" for row in rows]) if rows else 'No hay viajes registrados hoy.'
             if 'últimos' in low or 'ultimos' in low or 'último' in low or 'ultimo' in low:
                 amount = 10 if '10' in low else 5 if '5' in low else 1
                 cur.execute("""
@@ -123,7 +133,7 @@ def _direct_operational_reply(query: str) -> str | None:
                     lines.append(f"- Viaje {row['id']}: {row['status']}; origen del pedido={origin}; {row['origen']} → {row['destino']}; fecha={row['created_at']}")
                 return '\n'.join(lines)
             if 'cliente' in low or 'ezequiel' in low or 'fabio' in low or 'perez' in low:
-                search_term = re.sub(r"\b(clientes?|agendados?|datos|tenes|tienes|de|la|los|las)\b", " ", text, flags=re.IGNORECASE).strip()
+                search_term = re.sub(r"\b(clientes?|agendados?|datos|tenes|tienes|de|la|los|las|quien|quién|es|el|y)\b", " ", text, flags=re.IGNORECASE).strip()
                 term = f"%{search_term or '%'}%"
                 cur.execute("""
                     SELECT first_name, last_name, phone
@@ -135,7 +145,7 @@ def _direct_operational_reply(query: str) -> str | None:
                 if passengers:
                     return '\n'.join([f"Encontré {len(passengers)} cliente(s):"] + [f"- {p['first_name']} {p['last_name']}; teléfono={p['phone'] or 'sin número'}" for p in passengers])
             if 'chofer' in low or 'conductor' in low or 'fabio' in low:
-                search_term = re.sub(r"\b(choferes?|conductores?|datos|tenes|tienes|de|la|los|las|ubicación|ubicacion|actual)\b", " ", text, flags=re.IGNORECASE).strip()
+                search_term = re.sub(r"\b(choferes?|conductores?|datos|tenes|tienes|de|la|los|las|ubicación|ubicacion|actual|quien|quién|es|el|y)\b", " ", text, flags=re.IGNORECASE).strip()
                 term = f"%{search_term or '%'}%"
                 cur.execute("""
                     SELECT u.name, u.username, a.operational_status, a.current_latitude, a.current_longitude, a.location_updated_at
@@ -147,10 +157,14 @@ def _direct_operational_reply(query: str) -> str | None:
                 if drivers:
                     return '\n'.join([f"Encontré {len(drivers)} chofer(es):"] + [f"- {d['name'] or d['username']}; estado={d['operational_status']}; GPS={'actual' if d['location_updated_at'] else 'sin registro'}; última ubicación={d['location_updated_at'] or '—'}" for d in drivers])
             if 'vehículo' in low or 'vehiculos' in low or 'vehículos' in low:
+                model_term = re.search(r"modelo\s+([\w-]+)", text, re.IGNORECASE)
+                term = f"%{model_term.group(1) if model_term else ''}%"
                 cur.execute("""
                     SELECT plate, brand, model, year, color, vehicle_type
-                    FROM livre_crm_vehicles ORDER BY id DESC LIMIT 100
-                """)
+                    FROM livre_crm_vehicles
+                    WHERE (%s = '%%' OR brand ILIKE %s OR model ILIKE %s)
+                    ORDER BY id DESC LIMIT 100
+                """, (term, term, term))
                 vehicles = cur.fetchall()
                 if vehicles:
                     return '\n'.join([f"Encontré {len(vehicles)} vehículo(s):"] + [f"- {v['plate']}; {v['brand'] or '—'} {v['model'] or '—'}; año={v['year'] or '—'}; color={v['color'] or '—'}" for v in vehicles])
