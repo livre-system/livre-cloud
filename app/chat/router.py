@@ -407,7 +407,24 @@ def _direct_operational_reply(query: str, request: Request | None = None, chat_i
             person_reply = _person_operational_reply(text, low, cur, chat_id=chat_id)
             if person_reply:
                 return person_reply
-            if 'hoy' in low and ('viaje' in low or 'viajes' in low):
+            if any(term in low for term in ("cancelación", "cancelacion", "cancelaciones", "cancelled", "canceled")):
+                cur.execute("""
+                    SELECT id, status, whatsapp_user, origen, destino, created_at, updated_at,
+                           cancellation_reason
+                    FROM livi_trips
+                    WHERE status IN ('cancelled', 'canceled')
+                    ORDER BY COALESCE(updated_at, created_at) DESC NULLS LAST, id DESC
+                    LIMIT 10
+                """)
+                rows = cur.fetchall()
+                if not rows:
+                    return "No hay cancelaciones registradas."
+                lines = [f"Últimas cancelaciones ({len(rows)}):"]
+                for row in rows:
+                    channel = 'WhatsApp' if row['whatsapp_user'] else 'Dashboard/web'
+                    lines.append(f"- Viaje {row['id']}: {row['origen'] or '—'} → {row['destino'] or '—'}; canal={channel}; fecha={row['updated_at'] or row['created_at']}; motivo={row['cancellation_reason'] or 'no registrado'}")
+                return "\n".join(lines)
+
                 cur.execute("""
                     SELECT id, status, whatsapp_user, origen, destino, created_at
                     FROM livi_trips
