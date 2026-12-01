@@ -106,6 +106,7 @@ def _direct_operational_reply(query: str) -> str | None:
     low = text.casefold()
     try:
         with get_cursor() as cur:
+            passenger_reply = None
             if 'clima' in low or 'tiempo' in low and 'empresa' not in low:
                 return 'No tengo una herramienta meteorológica conectada. No voy a inventar el clima.'
             if 'hoy' in low and ('viaje' in low or 'viajes' in low):
@@ -150,7 +151,7 @@ def _direct_operational_reply(query: str) -> str | None:
                 """, passenger_params)
                 passengers = cur.fetchall()
                 if passengers:
-                    return '\n'.join([f"Encontré {len(passengers)} cliente(s):"] + [f"- {p['first_name']} {p['last_name']}; teléfono={p['phone'] or 'sin número'}" for p in passengers])
+                    passenger_reply = '\n'.join([f"Cliente registrado ({len(passengers)}):"] + [f"- {p['first_name']} {p['last_name']}; teléfono={p['phone'] or 'sin número'}" for p in passengers])
             if 'chofer' in low or 'conductor' in low or 'fabio' in low or 'perez' in low:
                 search_term = re.sub(r"\b(choferes?|conductores?|datos|tenes|tienes|de|la|los|las|ubicación|ubicacion|actual|quien|quién|es|el|y)\b", " ", text, flags=re.IGNORECASE).strip()
                 search_words = [word for word in search_term.split() if len(word) > 1]
@@ -178,7 +179,10 @@ def _direct_operational_reply(query: str) -> str | None:
                     """, ([f"%{word}%" for word in search_words],))
                     drivers = [{"name": row["name"], "username": None, "operational_status": "registrado en viajes", "location_updated_at": None, "location_fresh": False} for row in cur.fetchall()]
                 if drivers:
-                    return '\n'.join([f"Encontré {len(drivers)} chofer(es):"] + [f"- {d['name'] or d['username']}; estado={d['operational_status']}; GPS={'actual' if d.get('location_fresh') else 'última ubicación conocida'}; última ubicación={d['location_updated_at'] or '—'}" for d in drivers])
+                    driver_reply = '\n'.join([f"Chofer registrado ({len(drivers)}):"] + [f"- {d['name'] or d['username']}; estado={d['operational_status']}; GPS={'actual' if d.get('location_fresh') else 'última ubicación conocida'}; última ubicación={d['location_updated_at'] or '—'}" for d in drivers])
+                    return '\n\n'.join(part for part in (passenger_reply, driver_reply) if part)
+            if passenger_reply:
+                return passenger_reply
             if 'vehículo' in low or 'vehiculos' in low or 'vehículos' in low:
                 model_term = re.search(r"modelo\s+([\w-]+)", text, re.IGNORECASE)
                 term = f"%{model_term.group(1) if model_term else ''}%"
