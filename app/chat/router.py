@@ -503,11 +503,20 @@ def _direct_operational_reply(query: str, request: Request | None = None, chat_i
                         pass
                 return "\n".join(lines)
             if any(term in low for term in ("crear un viaje", "crear viaje", "podés crear", "podes crear", "puedes crear", "nuevo viaje")):
+                context = repo.get_operational_context(chat_id) if chat_id else None
                 missing = []
                 if not any(key in low for key in ("desde", "origen")): missing.append("origen")
                 if not any(key in low for key in ("hasta", "destino", "llega")): missing.append("destino")
                 if not any(key in low for key in ("cliente", "pasajero", "número", "numero")): missing.append("cliente o número de WhatsApp")
-                return "Sí, puedo preparar el viaje, pero todavía no lo voy a crear sin confirmación. Necesito: " + ", ".join(missing) + ". Cuando estén esos datos te muestro una propuesta para confirmar."
+                if context and context.get("entity_name") and "cliente o número de WhatsApp" in missing:
+                    missing.remove("cliente o número de WhatsApp")
+                if not missing:
+                    return "Perfecto. Ya tengo los datos principales. Voy a preparar una vista previa del viaje para que la revises y me confirmes antes de crearlo."
+                if len(missing) == 1:
+                    return f"Sí, puedo prepararlo. ¿Cuál es el {missing[0]}?"
+                if len(missing) == 2:
+                    return f"Sí, puedo prepararlo. Me faltan dos datos: {missing[0]} y {missing[1]}."
+                return "Sí, puedo prepararlo. Para empezar, ¿cuál es el origen y cuál es el destino?"
                 whatsapp_only = any(term in low for term in ("whatsapp", "número", "numero", "números", "numeros"))
                 cur.execute("""
                     SELECT t.id, t.status, t.whatsapp_user, t.whatsapp_user_id, t.conversation_id,
@@ -853,7 +862,7 @@ def _build_system_prompt(user_id: str, query: str = "", chat_id: str | None = No
         + "El usuario es un operador autenticado de Livre y este chat tiene acceso de solo lectura a los datos operativos incluidos arriba. "
         + "Cuando pregunte por números, viajes, estados, choferes, mensajes, comisiones o pagos, respondé usando esos datos concretos y aclarando el período o alcance disponible. "
         + "Nunca digas que no tenés acceso a la información interna si la respuesta está en 'Datos operativos actuales' o 'Contexto operativo relevante'. "
-        + "No des consejos generales por defecto: primero respondé exactamente la pregunta; sólo proponé mejoras si el usuario las pide. "
+        + "Toda interacción debe ser conversacional: si faltan datos, preguntá sólo el próximo dato necesario y conservá los datos ya confirmados. No enumeres requisitos técnicos salvo que el usuario los pida.\n"
         + "Si el usuario pide crear un viaje, no digas que no podés: solicitá los datos faltantes (origen, destino, cliente y tarifa) y prepará una propuesta; nunca ejecutes sin confirmación explícita.\n"
         + "Una propuesta de acción debe terminar con una línea JSON válida en este formato: LIVI_ACTION_PROPOSAL {\"action_type\":\"create_trip\",\"payload\":{...}}. No afirmes que la acción ya fue ejecutada.\n"
         + "Para enviar WhatsApp, por ahora sólo informá que requiere una acción aprobada y confirmación; nunca inventes un envío exitoso.\n"
