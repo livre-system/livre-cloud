@@ -1245,12 +1245,18 @@ async def voice_chat(
         # 4. Traer historial del chat
         history = repo.get_messages(chat_id, user["id"])
 
-        # 5. Generar respuesta con el proveedor normal (Gemini/Grok)
-        system_prompt = _build_system_prompt(user["id"], transcript, chat_id)
-        llm = get_llm_provider()
-        messages = [{"role": "system", "content": system_prompt}]
-        messages += [{"role": m["role"], "content": m["content"]} for m in history]
-        reply = llm.generate(messages)
+        # 5. Usar la misma consulta operacional canónica que el chat escrito
+        from fastapi import Request
+        request = Request(scope={"type": "http", "method": "POST", "path": "/chat/voice", "headers": []})
+        direct_reply = _direct_operational_reply(transcript, request)
+        if direct_reply:
+            reply = direct_reply
+        else:
+            system_prompt = _build_system_prompt(user["id"], transcript, chat_id)
+            llm = get_llm_provider()
+            messages = [{"role": "system", "content": system_prompt}]
+            messages += [{"role": m["role"], "content": m["content"]} for m in history]
+            reply = llm.generate(messages)
 
         # 6. Guardar respuesta
         repo.save_message(chat_id, "assistant", reply)
