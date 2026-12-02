@@ -474,8 +474,8 @@ def _whatsapp_trip_count_reply(query: str) -> str | None:
 
 
 def _yesterday_summary_reply(query: str) -> str | None:
-    low = str(query or '').casefold()
-    if 'ayer' not in low or not re.search(r"\b(cómo|como|estuvo|resumen|día|dia)\b", low):
+    low = re.sub(r"[^a-záéíóúüñ0-9]+", " ", str(query or '').casefold()).strip()
+    if 'ayer' not in low or not re.search(r"\b(cómo|como|estuvo|resumen|día|dia|operación|operacion)\b", low):
         return None
     try:
         with get_cursor() as cur:
