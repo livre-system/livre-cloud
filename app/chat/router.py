@@ -544,6 +544,8 @@ def _direct_operational_reply(query: str, request: Request | None = None, chat_i
                 low = text.casefold()
         except Exception:
             pass
+    if 'ayer' in low and re.search(r"\b(cómo|como|estuvo|resumen|día|dia|operación|operacion)\b", low):
+        return _yesterday_summary_reply(query)
     health_reply = _livi_health_reply(query)
     if health_reply:
         return health_reply
