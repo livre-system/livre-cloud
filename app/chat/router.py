@@ -427,7 +427,7 @@ def _direct_operational_reply(query: str, request: Request | None = None, chat_i
     """Respuestas deterministas; conserva entidad operativa para referencias futuras."""
     text = str(query or '').strip()
     low = text.casefold()
-    if any(term in low for term in ("primer viaje", "primer viaje de la empresa", "primer viaje desde siempre")):
+    if any(term in low for term in ("primer viaje", "primer viaje de la empresa", "primer viaje desde siempre", "primer viaje que realizó", "primer viaje que realizo")):
         with get_cursor() as first_cur:
             first_cur.execute("""
                 SELECT id, status, passenger_name, origen, destino, fare, created_at,
