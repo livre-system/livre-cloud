@@ -428,16 +428,19 @@ def _direct_operational_reply(query: str, request: Request | None = None, chat_i
     text = str(query or '').strip()
     low = text.casefold()
     if any(term in low for term in ("primer viaje", "primer viaje de la empresa", "primer viaje desde siempre", "primer viaje que realizó", "primer viaje que realizo")):
-        with get_cursor() as first_cur:
-            first_cur.execute("""
-                SELECT id, status, passenger_name, origen, destino, fare, created_at,
-                       COALESCE(tracking_driver_name, '') AS driver_name
-                FROM livi_trips
-                WHERE created_at IS NOT NULL
-                ORDER BY created_at ASC, id ASC
-                LIMIT 1
-            """)
-            first_trip = first_cur.fetchone()
+        try:
+            with get_cursor() as first_cur:
+                first_cur.execute("""
+                    SELECT id, status, passenger_name, origen, destino, fare, created_at,
+                           COALESCE(tracking_driver_name, '') AS driver_name
+                    FROM livi_trips
+                    WHERE created_at IS NOT NULL
+                    ORDER BY created_at ASC, id ASC
+                    LIMIT 1
+                """)
+                first_trip = first_cur.fetchone()
+        except Exception:
+            first_trip = None
         if not first_trip:
             return "No hay viajes con fecha registrada en la base de datos de Livre."
         return (
