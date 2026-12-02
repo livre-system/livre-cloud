@@ -1083,6 +1083,44 @@ def live_drivers(
     )
 
 
+@router.get("/autonomy/policies")
+def autonomy_policies(user: dict = Depends(_require_crm_operator), cur=Depends(get_cursor_dep)):
+    cur.execute("SELECT policy_key, enabled, requires_confirmation, max_daily_runs, config, updated_at FROM livi_autonomy_policies ORDER BY policy_key")
+    return {"items": [dict(row) for row in cur.fetchall()], "source": "livi-autonomy"}
+
+
+@router.get("/autonomy/runs")
+def autonomy_runs(limit: int = Query(default=50, ge=1, le=200), user: dict = Depends(_require_crm_operator), cur=Depends(get_cursor_dep)):
+    cur.execute("SELECT id, policy_key, requested_by, status, target_type, target_id, input, result, error, created_at, completed_at FROM livi_autonomy_runs ORDER BY created_at DESC LIMIT %s", (limit,))
+    return {"items": [dict(row) for row in cur.fetchall()], "source": "livi-autonomy"}
+
+
+@router.post("/autonomy/audit")
+def run_autonomy_audit(user: dict = Depends(_require_crm_operator), cur=Depends(get_cursor_dep)):
+    key = "audit_incomplete_relationships"
+    idem = f"{key}:{datetime.now(timezone.utc).date().isoformat()}"
+    cur.execute("SELECT id, status, result FROM livi_autonomy_runs WHERE idempotency_key=%s", (idem,))
+    existing = cur.fetchone()
+    if existing:
+        return {"id": existing["id"], "status": existing["status"], "result": existing["result"], "idempotent": True}
+    cur.execute("SELECT enabled, max_daily_runs FROM livi_autonomy_policies WHERE policy_key=%s", (key,))
+    policy = cur.fetchone()
+    if not policy or not policy["enabled"]:
+        raise HTTPException(status_code=409, detail="Política de autonomía deshabilitada")
+    cur.execute("""SELECT COUNT(*) AS total FROM livi_autonomy_runs WHERE policy_key=%s AND created_at >= CURRENT_DATE""", (key,))
+    if cur.fetchone()["total"] >= policy["max_daily_runs"]:
+        raise HTTPException(status_code=429, detail="Límite diario de autonomía alcanzado")
+    cur.execute("""SELECT issue, COUNT(*)::int AS total FROM (
+        SELECT 'vehicle_without_owner' AS issue FROM livre_crm_vehicles WHERE owner_id IS NULL
+        UNION ALL SELECT 'driver_without_owner' FROM livre_crm_driver_profiles WHERE vehicle_owner_id IS NULL
+        UNION ALL SELECT 'trip_without_core_links' FROM livi_trips WHERE passenger_id IS NULL OR driver_user_id IS NULL OR vehicle_id IS NULL OR owner_id IS NULL
+    ) q GROUP BY issue ORDER BY issue""")
+    result = {"issues": [dict(row) for row in cur.fetchall()]}
+    cur.execute("""INSERT INTO livi_autonomy_runs (policy_key, requested_by, status, target_type, input, result, idempotency_key, completed_at)
+                   VALUES (%s,%s,'completed','relationship_integrity','{}'::jsonb,%s::jsonb,%s,NOW()) RETURNING id""", (key, str(user.get("id")), json.dumps({**result, "safe": True}), idem))
+    return {"id": cur.fetchone()["id"], "status": "completed", "result": result, "idempotent": False}
+
+
 @router.get("/relationships/summary")
 def relationship_summary(user: dict = Depends(_require_crm_operator), cur=Depends(get_cursor_dep)):
     cur.execute("""
