@@ -478,9 +478,7 @@ def _is_yesterday_query(query: str) -> bool:
     return 'ayer' in normalized and any(word in normalized.split() for word in ('como', 'cómo', 'estuvo', 'resumen', 'dia', 'día', 'operacion', 'operación'))
 
 
-def _yesterday_summary_reply(query: str) -> str | None:
-    if 'ayer' not in str(query or '').casefold():
-        return None
+def _yesterday_summary_reply(query: str) -> str:
     try:
         with get_cursor() as cur:
             cur.execute("""SELECT COUNT(*)::int AS total FROM livi_trips
@@ -1137,7 +1135,7 @@ def chat(body: ChatRequest, user: dict = Depends(require_auth)):
         last_user_msg = body.messages[-1] if body.messages else None
         query = last_user_msg.content if last_user_msg else ""
         if 'ayer' in str(query or '').casefold():
-            early_direct = _yesterday_summary_reply(query) or "No pude obtener el resumen operativo de ayer porque la consulta a la base falló; no voy a inventar datos."
+            early_direct = _yesterday_summary_reply(query)
         else:
             early_direct = _first_company_trip_reply() if _is_first_company_trip_query(query) else _direct_operational_reply(query, chat_id=chat_id)
         if early_direct:
@@ -1210,7 +1208,7 @@ def chat_stream(body: ChatRequest, user: dict = Depends(require_auth)):
         last_user_msg = body.messages[-1] if body.messages else None
         query = last_user_msg.content if last_user_msg else ""
         if 'ayer' in str(query or '').casefold():
-            early_direct = _yesterday_summary_reply(query) or "No pude obtener el resumen operativo de ayer porque la consulta a la base falló; no voy a inventar datos."
+            early_direct = _yesterday_summary_reply(query)
         else:
             early_direct = _first_company_trip_reply() if _is_first_company_trip_query(query) else _direct_operational_reply(query, chat_id=chat_id)
         if early_direct:
