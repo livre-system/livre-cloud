@@ -433,12 +433,13 @@ def _direct_operational_reply(query: str, request: Request | None = None, chat_i
                 SELECT id, status, passenger_name, origen, destino, fare, created_at,
                        COALESCE(tracking_driver_name, '') AS driver_name
                 FROM livi_trips
-                ORDER BY created_at ASC NULLS LAST, id ASC
+                WHERE created_at IS NOT NULL
+                ORDER BY created_at ASC, id ASC
                 LIMIT 1
             """)
             first_trip = first_cur.fetchone()
         if not first_trip:
-            return "No hay viajes registrados en la base de datos de Livre."
+            return "No hay viajes con fecha registrada en la base de datos de Livre."
         return (
             f"El primer viaje registrado de la empresa fue el viaje {first_trip['id']}: "
             f"{first_trip['origen']} → {first_trip['destino']}; "
