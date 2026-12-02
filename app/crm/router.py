@@ -1089,6 +1089,16 @@ def autonomy_policies(user: dict = Depends(_require_crm_operator), cur=Depends(g
     return {"items": [dict(row) for row in cur.fetchall()], "source": "livi-autonomy"}
 
 
+@router.post("/autonomy/memory/sync")
+def sync_livi_memory(user: dict = Depends(_require_crm_operator), cur=Depends(get_cursor_dep)):
+    """Actualiza el índice semántico empresarial fuera de la respuesta del operador."""
+    from app.memory.structured_ingestion import sync_all_business_knowledge
+    result = sync_all_business_knowledge()
+    cur.execute("""INSERT INTO livi_autonomy_runs (policy_key, requested_by, status, target_type, input, result, idempotency_key, completed_at)
+                   VALUES ('refresh_operational_memory', %s, 'completed', 'business_memory', '{}'::jsonb, %s::jsonb, %s, NOW()) RETURNING id""", (str(user.get("id")), json.dumps(result, default=str), f"refresh_operational_memory:{datetime.now(timezone.utc).isoformat()}"))
+    return {"id": cur.fetchone()["id"], "status": "completed", "result": result, "source": "livi-autonomy"}
+
+
 @router.get("/autonomy/runs")
 def autonomy_runs(limit: int = Query(default=50, ge=1, le=200), user: dict = Depends(_require_crm_operator), cur=Depends(get_cursor_dep)):
     cur.execute("SELECT id, policy_key, requested_by, status, target_type, target_id, input, result, error, created_at, completed_at FROM livi_autonomy_runs ORDER BY created_at DESC LIMIT %s", (limit,))

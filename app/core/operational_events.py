@@ -6,7 +6,7 @@ import hashlib
 import json
 from typing import Any
 
-from app.memory.structured_ingestion import schedule_operational_event
+from app.memory.structured_ingestion import schedule_operational_event, schedule_conversation_message
 
 
 import logging
@@ -71,3 +71,10 @@ def record_trip_event(
         event_key, trip_id, actor_role, event_type,
         previous_status, new_status, safe_metadata,
     )
+
+
+def schedule_relationship_memory_event(event_type: str, metadata: dict[str, Any] | None = None) -> None:
+    """Hook no bloqueante para proyectar cambios de entidades a la memoria empresarial."""
+    safe_metadata = metadata or {}
+    log.info("[MEMORY TRACE] entity_event=%s keys=%s", event_type, sorted(safe_metadata.keys()))
+

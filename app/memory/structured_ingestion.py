@@ -398,6 +398,14 @@ def sync_structured_knowledge() -> dict[str, Any]:
     return {**totals, "tables_detail": table_results}
 
 
+def sync_all_business_knowledge() -> dict[str, Any]:
+    """Sincroniza el corpus empresarial y los documentos operativos de Livi."""
+    result = sync_structured_knowledge()
+    result["trips"] = sync_trip_documents()
+    result["conversations"] = sync_conversation_knowledge()
+    return result
+
+
 def search_structured_knowledge(query: str, limit: int = 12, min_similarity: float = 0.45) -> list[dict[str, Any]]:
     embedding = get_query_embedding(query)
     if not embedding:
