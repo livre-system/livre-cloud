@@ -1099,6 +1099,22 @@ def sync_livi_memory(user: dict = Depends(_require_crm_operator), cur=Depends(ge
     return {"id": cur.fetchone()["id"], "status": "completed", "result": result, "source": "livi-autonomy"}
 
 
+@router.get("/autonomy/health")
+def autonomy_health(user: dict = Depends(_require_crm_operator), cur=Depends(get_cursor_dep)):
+    cur.execute("""
+        SELECT issue, COUNT(*)::int AS total FROM (
+            SELECT 'vehicle_without_owner' AS issue FROM livre_crm_vehicles WHERE owner_id IS NULL
+            UNION ALL SELECT 'driver_without_owner' FROM livre_crm_driver_profiles WHERE vehicle_owner_id IS NULL
+            UNION ALL SELECT 'trip_without_core_links' FROM livi_trips WHERE passenger_id IS NULL OR driver_user_id IS NULL OR vehicle_id IS NULL OR owner_id IS NULL
+        ) q GROUP BY issue ORDER BY issue
+    """)
+    issues = [dict(row) for row in cur.fetchall()]
+    cur.execute("SELECT COUNT(*)::int AS total FROM livi_autonomy_runs WHERE status='failed' AND created_at >= NOW() - INTERVAL '24 hours'")
+    failed_runs = cur.fetchone()["total"]
+    severity = "critical" if failed_runs else ("warning" if issues else "healthy")
+    return {"status": severity, "issues": issues, "failed_runs_24h": failed_runs, "source": "livi-autonomy"}
+
+
 @router.get("/autonomy/runs")
 def autonomy_runs(limit: int = Query(default=50, ge=1, le=200), user: dict = Depends(_require_crm_operator), cur=Depends(get_cursor_dep)):
     cur.execute("SELECT id, policy_key, requested_by, status, target_type, target_id, input, result, error, created_at, completed_at FROM livi_autonomy_runs ORDER BY created_at DESC LIMIT %s", (limit,))
