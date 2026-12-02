@@ -1137,6 +1137,8 @@ def chat(body: ChatRequest, user: dict = Depends(require_auth)):
         last_user_msg = body.messages[-1] if body.messages else None
         query = last_user_msg.content if last_user_msg else ""
         early_direct = _yesterday_summary_reply(query) if ('ayer' in str(query or '').casefold()) else (_first_company_trip_reply() if _is_first_company_trip_query(query) else _direct_operational_reply(query, chat_id=chat_id))
+        if not early_direct and 'ayer' in str(query or '').casefold():
+            early_direct = "No pude obtener el resumen operativo de ayer porque la consulta a la base falló; no voy a inventar datos."
         if early_direct:
             repo.save_message(chat_id, "user", query)
             save_message_to_memory(user["id"], "user", query, chat_id)
@@ -1207,6 +1209,8 @@ def chat_stream(body: ChatRequest, user: dict = Depends(require_auth)):
         last_user_msg = body.messages[-1] if body.messages else None
         query = last_user_msg.content if last_user_msg else ""
         early_direct = _yesterday_summary_reply(query) if ('ayer' in str(query or '').casefold()) else (_first_company_trip_reply() if _is_first_company_trip_query(query) else _direct_operational_reply(query, chat_id=chat_id))
+        if not early_direct and 'ayer' in str(query or '').casefold():
+            early_direct = "No pude obtener el resumen operativo de ayer porque la consulta a la base falló; no voy a inventar datos."
         if early_direct:
             def direct_stream():
                 repo.save_message(chat_id, "user", query)
