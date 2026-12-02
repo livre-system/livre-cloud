@@ -473,10 +473,38 @@ def _whatsapp_trip_count_reply(query: str) -> str | None:
         return "No pude consultar el total de viajes ingresados por WhatsApp en este momento."
 
 
+def _yesterday_summary_reply(query: str) -> str | None:
+    low = str(query or '').casefold()
+    if 'ayer' not in low or not re.search(r"\b(cómo|como|estuvo|resumen|día|dia)\b", low):
+        return None
+    try:
+        with get_cursor() as cur:
+            cur.execute("""SELECT COUNT(*)::int AS total FROM livi_trips
+                         WHERE created_at >= CURRENT_DATE - INTERVAL '1 day' AND created_at < CURRENT_DATE""")
+            trips = cur.fetchone()["total"]
+            cur.execute("""SELECT status, COUNT(*)::int AS total FROM livi_trips
+                         WHERE created_at >= CURRENT_DATE - INTERVAL '1 day' AND created_at < CURRENT_DATE
+                         GROUP BY status ORDER BY status""")
+            statuses = cur.fetchall()
+            cur.execute("""SELECT COUNT(*)::int AS total FROM livre_trip_audit_events
+                         WHERE created_at >= CURRENT_DATE - INTERVAL '1 day' AND created_at < CURRENT_DATE""")
+            events = cur.fetchone()["total"]
+            cur.execute("""SELECT COUNT(*)::int AS total FROM livre_trip_messages
+                         WHERE created_at >= CURRENT_DATE - INTERVAL '1 day' AND created_at < CURRENT_DATE""")
+            messages = cur.fetchone()["total"]
+        detail = ', '.join(f"{r['status'] or 'sin estado'}={r['total']}" for r in statuses) or 'sin estados registrados'
+        return f"Resumen de ayer: {trips} viaje(s), {messages} mensaje(s) y {events} evento(s) operativo(s). Estados: {detail}."
+    except Exception:
+        return "No pude consultar el resumen operativo de ayer en este momento."
+
+
 def _direct_operational_reply(query: str, request: Request | None = None, chat_id: str | None = None) -> str | None:
     """Respuestas deterministas; conserva entidad operativa para referencias futuras."""
     text = str(query or '').strip()
     low = text.casefold()
+    yesterday = _yesterday_summary_reply(query)
+    if yesterday:
+        return yesterday
     whatsapp_count = _whatsapp_trip_count_reply(query)
     if whatsapp_count:
         return whatsapp_count
