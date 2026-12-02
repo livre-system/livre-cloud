@@ -299,6 +299,15 @@ def get_local_data_context(query: str) -> str:
                     ))
                 return "\n".join(parts)
 
+            if "livi_trips" in available and re.search(r"\b(primer|primero|inicial|antiguo|siempre)\b", normalized) and re.search(r"\bviaje\b", normalized):
+                cur.execute("""SELECT id, origen, destino, whatsapp_user, status, final_fare, created_at
+                    FROM livi_trips WHERE created_at IS NOT NULL
+                    ORDER BY created_at ASC, id ASC LIMIT 1""")
+                row = cur.fetchone()
+                if row:
+                    return "Primer viaje registrado: " + "; ".join(f"{col}={_fmt(row[col])}" for col in ("id", "origen", "destino", "whatsapp_user", "status", "final_fare", "created_at"))
+                return "La base no tiene viajes con fecha registrada; no puedo afirmar cuál fue el primero."
+
             entity_specs = [
                 ("livre_crm_passengers", ("id", "first_name", "last_name", "phone", "email"), ("first_name", "last_name", "phone", "email"), "Pasajero"),
                 ("livre_crm_vehicle_owners", ("id", "first_name", "last_name", "phone", "email", "city"), ("first_name", "last_name", "phone", "email", "identification", "city"), "Propietario"),
