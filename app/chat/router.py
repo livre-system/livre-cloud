@@ -792,8 +792,24 @@ def _get_operational_context(query: str = "") -> str:
             matched_drivers = []
             matched_passengers = []
             search_text = str(query or '').strip()[:120]
-            if search_text:
-                term = f"%{search_text}%"
+            wants_first = bool(re.search(r"\b(primer|primero|inicial|desde siempre|más antiguo)\b", search_text, re.IGNORECASE))
+            wants_last = bool(re.search(r"\b(último|ultimo|más reciente|reciente)\b", search_text, re.IGNORECASE))
+            if wants_first or wants_last:
+                ordering = "created_at ASC NULLS LAST, id ASC" if wants_first else "created_at DESC NULLS LAST, id DESC"
+                cur.execute(f"""
+                    SELECT t.id, t.status, t.passenger_name, t.whatsapp_user, t.origen, t.destino,
+                           t.assigned_driver_user_id, COALESCE(du.name, t.tracking_driver_name) AS driver_name,
+                           t.fare, t.created_at, t.updated_at
+                    FROM livi_trips t
+                    LEFT JOIN livre_users du ON du.id = t.assigned_driver_user_id
+                    ORDER BY {ordering} LIMIT 1
+                """)
+                anchor = cur.fetchone()
+                if anchor:
+                    matched_trips = [anchor]
+                    lines.append("Consulta temporal: " + ("primer viaje registrado" if wants_first else "último viaje registrado"))
+                    lines.append(f"Viaje encontrado: id={anchor['id']}; fecha={anchor['created_at']}; estado={anchor['status'] or 'sin estado'}; pasajero={anchor['passenger_name'] or '—'}; origen={anchor['origen'] or '—'}; destino={anchor['destino'] or '—'}; chofer={anchor['driver_name'] or 'sin asignar'}; tarifa={anchor['fare'] or '—'}")
+            if search_text and not (wants_first or wants_last):
                 cur.execute("""
                     SELECT t.id, t.status, t.passenger_name, t.whatsapp_user, t.origen, t.destino,
                            t.assigned_driver_user_id, COALESCE(du.name, t.tracking_driver_name) AS driver_name,
