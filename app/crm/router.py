@@ -1096,6 +1096,24 @@ def relationship_summary(user: dict = Depends(_require_crm_operator), cur=Depend
     return {**dict(cur.fetchone()), "source": "livre-cloud"}
 
 
+@router.get("/relationships/audit")
+def relationship_audit(user: dict = Depends(_require_crm_operator), cur=Depends(get_cursor_dep)):
+    cur.execute("""
+        SELECT 'vehicle_without_owner' AS issue, v.id::text AS entity_id
+          FROM livre_crm_vehicles v WHERE v.owner_id IS NULL
+        UNION ALL
+        SELECT 'driver_without_owner', dp.driver_user_id
+          FROM livre_crm_driver_profiles dp WHERE dp.vehicle_owner_id IS NULL
+        UNION ALL
+        SELECT 'trip_without_core_links', t.id::text
+          FROM livi_trips t
+         WHERE t.passenger_id IS NULL OR t.driver_user_id IS NULL OR t.vehicle_id IS NULL OR t.owner_id IS NULL
+        ORDER BY issue, entity_id
+    """)
+    rows = [dict(row) for row in cur.fetchall()]
+    return {"items": rows, "total": len(rows), "source": "livre-cloud"}
+
+
 @router.delete("/drivers/{driver_user_id}")
 def delete_live_driver(driver_user_id: str, user: dict = Depends(_require_crm_operator), cur=Depends(get_cursor_dep)):
     cur.execute("DELETE FROM livre_users WHERE id = %s RETURNING id", (str(driver_user_id),))
