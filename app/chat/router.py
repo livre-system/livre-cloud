@@ -423,10 +423,46 @@ def _livi_health_reply(query: str) -> str | None:
     return f"Salud de Livi: detecté {len(findings)} alerta(s):\n" + "\n".join(findings)
 
 
+def _is_first_company_trip_query(query: str) -> bool:
+    normalized = re.sub(r"[^a-z0-9áéíóúüñ]+", " ", str(query or "").casefold()).strip()
+    return bool(
+        re.search(r"\bprimer\b", normalized)
+        and re.search(r"\bviaje\b", normalized)
+        and re.search(r"\b(empresa|realizo|realizó|realizar|siempre)\b", normalized)
+    )
+
+
+def _first_company_trip_reply() -> str:
+    try:
+        with get_cursor() as first_cur:
+            first_cur.execute("""
+                SELECT id, status, passenger_name, origen, destino, fare, created_at,
+                       COALESCE(tracking_driver_name, '') AS driver_name
+                FROM livi_trips
+                WHERE created_at IS NOT NULL
+                ORDER BY created_at ASC, id ASC
+                LIMIT 1
+            """)
+            first_trip = first_cur.fetchone()
+    except Exception:
+        first_trip = None
+    if not first_trip:
+        return "La base no tiene viajes con fecha registrada; no puedo afirmar cuál fue el primero."
+    return (
+        f"El primer viaje registrado de la empresa fue el viaje {first_trip['id']}: "
+        f"{first_trip['origen']} → {first_trip['destino']}; "
+        f"pasajero={_safe_person_label(first_trip['passenger_name'])}; "
+        f"chofer={first_trip['driver_name'] or 'sin asignar'}; "
+        f"estado={first_trip['status']}; fecha={first_trip['created_at']}."
+    )
+
+
 def _direct_operational_reply(query: str, request: Request | None = None, chat_id: str | None = None) -> str | None:
     """Respuestas deterministas; conserva entidad operativa para referencias futuras."""
     text = str(query or '').strip()
     low = text.casefold()
+    if _is_first_company_trip_query(query):
+        return _first_company_trip_reply()
     if "primer" in low and "viaje" in low and ("empresa" in low or "realiz" in low or "siempre" in low):
         try:
             with get_cursor() as first_cur:
