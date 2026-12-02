@@ -427,7 +427,7 @@ def _direct_operational_reply(query: str, request: Request | None = None, chat_i
     """Respuestas deterministas; conserva entidad operativa para referencias futuras."""
     text = str(query or '').strip()
     low = text.casefold()
-    if any(term in low for term in ("primer viaje", "primer viaje de la empresa", "primer viaje desde siempre", "primer viaje que realizó", "primer viaje que realizo")):
+    if "primer" in low and "viaje" in low and ("empresa" in low or "realiz" in low or "siempre" in low):
         try:
             with get_cursor() as first_cur:
                 first_cur.execute("""
@@ -442,7 +442,7 @@ def _direct_operational_reply(query: str, request: Request | None = None, chat_i
         except Exception:
             first_trip = None
         if not first_trip:
-            return "No hay viajes con fecha registrada en la base de datos de Livre."
+            return "La base no tiene viajes con fecha registrada; no puedo afirmar cuál fue el primero."
         return (
             f"El primer viaje registrado de la empresa fue el viaje {first_trip['id']}: "
             f"{first_trip['origen']} → {first_trip['destino']}; "
