@@ -458,10 +458,28 @@ def _first_company_trip_reply() -> str:
     )
 
 
+def _whatsapp_trip_count_reply(query: str) -> str | None:
+    low = str(query or '').casefold()
+    if 'whatsapp' not in low or 'viaj' not in low or not re.search(r"\b(cuant|cuánt|numero|número|total|entraron|ingresaron)\b", low):
+        return None
+    try:
+        with get_cursor() as cur:
+            cur.execute("""SELECT COUNT(*)::int AS total
+                         FROM livi_trips
+                         WHERE COALESCE(NULLIF(whatsapp_user, ''), NULLIF(whatsapp_user_id, '')) IS NOT NULL""")
+            total = cur.fetchone()["total"]
+        return f"Entraron {total} viaje(s) por WhatsApp, según los registros de Livre Cloud."
+    except Exception:
+        return "No pude consultar el total de viajes ingresados por WhatsApp en este momento."
+
+
 def _direct_operational_reply(query: str, request: Request | None = None, chat_id: str | None = None) -> str | None:
     """Respuestas deterministas; conserva entidad operativa para referencias futuras."""
     text = str(query or '').strip()
     low = text.casefold()
+    whatsapp_count = _whatsapp_trip_count_reply(query)
+    if whatsapp_count:
+        return whatsapp_count
     if _is_first_company_trip_query(query):
         return _first_company_trip_reply()
     if "primer" in low and "viaje" in low and ("empresa" in low or "realiz" in low or "siempre" in low):
