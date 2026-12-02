@@ -473,9 +473,13 @@ def _whatsapp_trip_count_reply(query: str) -> str | None:
         return "No pude consultar el total de viajes ingresados por WhatsApp en este momento."
 
 
+def _is_yesterday_query(query: str) -> bool:
+    normalized = re.sub(r"[^a-záéíóúüñ0-9]+", " ", str(query or '').casefold()).strip()
+    return 'ayer' in normalized and any(word in normalized.split() for word in ('como', 'cómo', 'estuvo', 'resumen', 'dia', 'día', 'operacion', 'operación'))
+
+
 def _yesterday_summary_reply(query: str) -> str | None:
-    low = re.sub(r"[^a-záéíóúüñ0-9]+", " ", str(query or '').casefold()).strip()
-    if 'ayer' not in low or not re.search(r"\b(cómo|como|estuvo|resumen|día|dia|operación|operacion)\b", low):
+    if not _is_yesterday_query(query):
         return None
     try:
         with get_cursor() as cur:
@@ -1132,7 +1136,7 @@ def chat(body: ChatRequest, user: dict = Depends(require_auth)):
         # Resolver consultas verificables antes de guardar/meter contexto en el LLM.
         last_user_msg = body.messages[-1] if body.messages else None
         query = last_user_msg.content if last_user_msg else ""
-        early_direct = _yesterday_summary_reply(query) or (_first_company_trip_reply() if _is_first_company_trip_query(query) else _direct_operational_reply(query, chat_id=chat_id))
+        early_direct = _yesterday_summary_reply(query) if _is_yesterday_query(query) else (_first_company_trip_reply() if _is_first_company_trip_query(query) else _direct_operational_reply(query, chat_id=chat_id))
         if early_direct:
             repo.save_message(chat_id, "user", query)
             save_message_to_memory(user["id"], "user", query, chat_id)
@@ -1202,7 +1206,7 @@ def chat_stream(body: ChatRequest, user: dict = Depends(require_auth)):
         # Resolver consultas verificables antes de guardar/meter contexto en el LLM.
         last_user_msg = body.messages[-1] if body.messages else None
         query = last_user_msg.content if last_user_msg else ""
-        early_direct = _yesterday_summary_reply(query) or (_first_company_trip_reply() if _is_first_company_trip_query(query) else _direct_operational_reply(query, chat_id=chat_id))
+        early_direct = _yesterday_summary_reply(query) if _is_yesterday_query(query) else (_first_company_trip_reply() if _is_first_company_trip_query(query) else _direct_operational_reply(query, chat_id=chat_id))
         if early_direct:
             def direct_stream():
                 repo.save_message(chat_id, "user", query)
