@@ -444,8 +444,9 @@ def _first_company_trip_reply() -> str:
                 LIMIT 1
             """)
             first_trip = first_cur.fetchone()
-    except Exception:
-        first_trip = None
+    except Exception as exc:
+        logging.getLogger(__name__).exception("First company trip lookup failed: %s", exc)
+        return "No pude consultar el historial de viajes en este momento."
     if not first_trip:
         return "La base no tiene viajes con fecha registrada; no puedo afirmar cuál fue el primero."
     return (
