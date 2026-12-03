@@ -510,9 +510,18 @@ def _direct_operational_reply(query: str, request: Request | None = None, chat_i
     whatsapp_count = _whatsapp_trip_count_reply(query)
     if whatsapp_count:
         return whatsapp_count
+    # Preguntas de seguimiento sobre el resumen deben volver al modelo con el contexto del chat.
+    if any(token in low for token in ("qué opinas", "que opinas", "qué propones", "que propones", "para aumentar", "cómo mejorar", "como mejorar")):
+        try:
+            context = repo.get_operational_context(chat_id) if chat_id else None
+            if context:
+                return None
+        except Exception:
+            pass
+
     if _is_first_company_trip_query(query):
         return _first_company_trip_reply()
-    if "primer" in low and "viaje" in low and ("empresa" in low or "realiz" in low or "siempre" in low):
+
         try:
             with get_cursor() as first_cur:
                 first_cur.execute("""
@@ -1134,7 +1143,7 @@ def chat(body: ChatRequest, user: dict = Depends(require_auth)):
         # Resolver consultas verificables antes de guardar/meter contexto en el LLM.
         last_user_msg = body.messages[-1] if body.messages else None
         query = last_user_msg.content if last_user_msg else ""
-        if 'ayer' in str(query or '').casefold():
+        if 'ayer' in str(query or '').casefold() and not re.search(r"\b(conductor|conductores|chofer|choferes|vehículo|vehiculo|pasajero|cliente|viaje|viajes|tarifa|precio|whatsapp)\b", str(query or '').casefold()):
             early_direct = _yesterday_summary_reply(query)
         else:
             early_direct = _first_company_trip_reply() if _is_first_company_trip_query(query) else _direct_operational_reply(query, chat_id=chat_id)
@@ -1207,7 +1216,7 @@ def chat_stream(body: ChatRequest, user: dict = Depends(require_auth)):
         # Resolver consultas verificables antes de guardar/meter contexto en el LLM.
         last_user_msg = body.messages[-1] if body.messages else None
         query = last_user_msg.content if last_user_msg else ""
-        if 'ayer' in str(query or '').casefold():
+        if 'ayer' in str(query or '').casefold() and not re.search(r"\b(conductor|conductores|chofer|choferes|vehículo|vehiculo|pasajero|cliente|viaje|viajes|tarifa|precio|whatsapp)\b", str(query or '').casefold()):
             early_direct = _yesterday_summary_reply(query)
         else:
             early_direct = _first_company_trip_reply() if _is_first_company_trip_query(query) else _direct_operational_reply(query, chat_id=chat_id)
