@@ -504,7 +504,7 @@ def _direct_operational_reply(query: str, request: Request | None = None, chat_i
     """Respuestas deterministas; conserva entidad operativa para referencias futuras."""
     text = str(query or '').strip()
     low = text.casefold()
-    yesterday = _yesterday_summary_reply(query)
+    yesterday = _yesterday_summary_reply(query) if _is_yesterday_query(query) else None
     if yesterday:
         return yesterday
     whatsapp_count = _whatsapp_trip_count_reply(query)
@@ -555,7 +555,7 @@ def _direct_operational_reply(query: str, request: Request | None = None, chat_i
                 low = text.casefold()
         except Exception:
             pass
-    if 'ayer' in low and re.search(r"\b(cómo|como|estuvo|resumen|día|dia|operación|operacion)\b", low):
+    if 'ayer' in low and re.search(r"\b(cómo|como|estuvo|resumen|día|dia|operación|operacion)\b", low) and not re.search(r"\b(conductor|conductores|chofer|choferes|vehículo|vehiculo|pasajero|cliente|viaje|viajes|tarifa|precio|whatsapp)\b", low):
         return _yesterday_summary_reply(query)
     health_reply = _livi_health_reply(query)
     if health_reply:
