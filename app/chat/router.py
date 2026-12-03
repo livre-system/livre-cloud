@@ -458,6 +458,16 @@ def _first_company_trip_reply() -> str:
     )
 
 
+def _driver_count_reply(query: str) -> str | None:
+    low = str(query or '').casefold()
+    if not re.search(r"\b(cuant|cuánt|numero|número|total)\b", low) or not re.search(r"\b(conductor|conductores|chofer|choferes)\b", low):
+        return None
+    with get_cursor() as cur:
+        cur.execute("SELECT COUNT(*)::int AS total FROM livre_driver_accounts WHERE active = TRUE")
+        total = cur.fetchone()["total"]
+    return f"Hay {total} conductor(es) activo(s) registrados en Livre."
+
+
 def _whatsapp_trip_count_reply(query: str) -> str | None:
     low = str(query or '').casefold()
     if 'whatsapp' not in low or 'viaj' not in low or not re.search(r"\b(cuant|cuánt|numero|número|total|entraron|ingresaron)\b", low):
@@ -507,6 +517,9 @@ def _direct_operational_reply(query: str, request: Request | None = None, chat_i
     yesterday = _yesterday_summary_reply(query) if _is_yesterday_query(query) else None
     if yesterday:
         return yesterday
+    driver_count = _driver_count_reply(query)
+    if driver_count:
+        return driver_count
     whatsapp_count = _whatsapp_trip_count_reply(query)
     if whatsapp_count:
         return whatsapp_count
