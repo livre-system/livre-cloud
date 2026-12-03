@@ -431,7 +431,8 @@ def _local_driver_page(cur, page: int, size: int, q: str = "", vehicle: str = ""
                    a.operational_status,
                    a.active, a.current_latitude, a.current_longitude, a.location_updated_at,
                    COALESCE(v.vehicle_labels, ARRAY[]::text[]) AS vehicle_labels,
-                   COALESCE(v.vehicle_details, '[]'::json) AS vehicle_details
+                   COALESCE(v.vehicle_details, '[]'::json) AS vehicle_details,
+                   COALESCE(NULLIF(dp.driver_image, ''), NULLIF(d.raw_payload->>'driverImage', ''), NULLIF(d.raw_payload->>'driver_image', '')) AS driver_image
               FROM livre_driver_accounts a
               JOIN livre_users u ON u.id = a.user_id
               LEFT JOIN magiis_crm_drivers d ON d.magiis_id = a.magiis_driver_id
@@ -466,6 +467,8 @@ def _local_driver_page(cur, page: int, size: int, q: str = "", vehicle: str = ""
             "vehicle": {"plate": ", ".join(vehicles) if vehicles else None},
             "vehicleOwnerId": row["vehicle_owner_id"],
             "vehicleOwner": row["vehicle_owner_id"],
+            "driverImage": row["driver_image"],
+            "driver_image": row["driver_image"],
             "vehicleDescription": ", ".join(vehicles) if vehicles else None,
             "lastSee": row["location_updated_at"].isoformat() if row["location_updated_at"] else None,
             "source": "livre-cloud",
