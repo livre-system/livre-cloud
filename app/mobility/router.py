@@ -66,7 +66,7 @@ PUBLIC_TRACKING_TOKEN_TTL_HOURS = max(1, int(os.getenv("PASSENGER_TRACKING_TOKEN
 
 router = APIRouter(prefix="/mobility", tags=["mobility"])
 log = logging.getLogger("uvicorn.error")
-ELEVENLABS_CONVAI_SIGNED_URL = "https://api.elevenlabs.io/v1/convai/conversation/get-signed-url"
+ELEVENLABS_CONVAI_TOKEN = "https://api.elevenlabs.io/v1/convai/conversation/token"
 ELEVENLABS_DRIVER_AGENT_ID = os.getenv(
     "ELEVENLABS_DRIVER_AGENT_ID",
     os.getenv("ELEVENLABS_AGENT_ID", "agent_3701m0dfvnmmemptqcm2jym9wdvv"),
@@ -1291,7 +1291,7 @@ async def handie_voice_token(
     try:
         async with httpx.AsyncClient(timeout=10) as client:
             response = await client.get(
-                ELEVENLABS_CONVAI_SIGNED_URL,
+                ELEVENLABS_CONVAI_TOKEN,
                 headers={"xi-api-key": api_key},
                 params={"agent_id": ELEVENLABS_DRIVER_AGENT_ID},
             )
@@ -1301,11 +1301,11 @@ async def handie_voice_token(
     if response.status_code >= 400:
         log.warning("driver_voice_signed_url_rejected status=%s", response.status_code)
         raise HTTPException(status_code=502, detail="El asistente de voz rechazó la sesión")
-    signed_url = response.json().get("signed_url")
-    if not signed_url:
-        raise HTTPException(status_code=502, detail="El asistente de voz no devolvió una sesión")
+    conversation_token = response.json().get("token")
+    if not conversation_token:
+        raise HTTPException(status_code=502, detail="El asistente de voz no devolvió un token de conversación")
     return {
-        "signed_url": signed_url,
+        "conversation_token": conversation_token,
         "session_id": session_id,
         "trip_id": session["trip_id"],
         "trip_status": session["status"],
