@@ -1001,8 +1001,7 @@ def driver_trips(cur=Depends(get_cursor_dep), user: dict = Depends(require_drive
            AND created_at < NOW() - (%s || ' minutes')::interval
            AND NOT EXISTS (
                SELECT 1 FROM livre_driver_accounts
-                WHERE operational_status = 'available'
-                  AND (active = TRUE OR location_updated_at >= NOW() - INTERVAL '2 minutes')
+                WHERE active = TRUE
            )
         """,
         (str(timeout_minutes),),
@@ -1047,10 +1046,6 @@ def driver_trips(cur=Depends(get_cursor_dep), user: dict = Depends(require_drive
                 )
                 AND t.status IN ('scheduled', 'searching')
                 AND t.assigned_driver_user_id IS NULL
-                AND (
-                    (t.status = 'scheduled' AND t.scheduled_at IS NOT NULL AND t.scheduled_at <= NOW() + (%s || ' minutes')::interval)
-                    OR (t.status = 'searching' AND t.created_at >= NOW() - (%s || ' minutes')::interval)
-                )
                 AND NOT EXISTS (
                     SELECT 1 FROM livre_trip_driver_exclusions excluded
                     WHERE excluded.trip_id = t.id
@@ -1069,7 +1064,7 @@ def driver_trips(cur=Depends(get_cursor_dep), user: dict = Depends(require_drive
         )
         ORDER BY t.created_at DESC
         """,
-        (user["id"], str(timeout_minutes), user["id"], user["id"], user["id"]),
+        (user["id"], user["id"], user["id"], user["id"]),
     )
     return [_driver_trip(row) for row in cur.fetchall()]
 
