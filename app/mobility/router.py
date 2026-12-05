@@ -1670,7 +1670,7 @@ def driver_update_status(
             WHERE t.id = %s
               AND t.status IN ('searching', 'scheduled', 'assigned')
                               AND t.assigned_driver_user_id IS NULL
-              AND a.user_id = %s
+                AND a.user_id = %s
               AND a.operational_status = 'available'
               AND (a.active = TRUE
                    OR a.location_updated_at >= NOW() - INTERVAL '2 minutes')
