@@ -1043,7 +1043,6 @@ def driver_trips(cur=Depends(get_cursor_dep), user: dict = Depends(require_drive
                 EXISTS (
                     SELECT 1 FROM livre_driver_accounts active_driver
                     WHERE active_driver.user_id = %s
-                      AND active_driver.operational_status = 'available'
                       AND active_driver.active = TRUE
                 )
                 AND t.status IN ('scheduled', 'searching')
@@ -1671,9 +1670,7 @@ def driver_update_status(
               AND t.status IN ('searching', 'scheduled', 'assigned')
                               AND t.assigned_driver_user_id IS NULL
                 AND a.user_id = %s
-              AND a.operational_status = 'available'
-              AND (a.active = TRUE
-                   OR a.location_updated_at >= NOW() - INTERVAL '2 minutes')
+              AND a.active = TRUE
             RETURNING t.id
             """,
             (user["id"], claimed_status, trip_id, user["id"]),
