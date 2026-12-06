@@ -1299,8 +1299,9 @@ async def handie_voice_token(
         log.warning("driver_voice_signed_url_unreachable error=%s", type(exc).__name__)
         raise HTTPException(status_code=502, detail="No se pudo conectar con el asistente de voz") from exc
     if response.status_code >= 400:
-        log.warning("driver_voice_signed_url_rejected status=%s", response.status_code)
-        raise HTTPException(status_code=502, detail="El asistente de voz rechazó la sesión")
+        upstream_detail = response.text[:500]
+        log.warning("driver_voice_signed_url_rejected status=%s detail=%s", response.status_code, upstream_detail)
+        raise HTTPException(status_code=502, detail=f"ElevenLabs rechazó la sesión ({response.status_code}): {upstream_detail}")
     signed_url = response.json().get("signed_url")
     if not signed_url:
         raise HTTPException(status_code=502, detail="El asistente de voz no devolvió una URL de sesión")
