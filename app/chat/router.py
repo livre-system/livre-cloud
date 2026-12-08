@@ -1,5 +1,7 @@
 import re
+import os
 import unicodedata
+import httpx
 from decimal import Decimal
 from difflib import SequenceMatcher
 
@@ -27,6 +29,30 @@ from app.integrations.historical_quote import historical_options
 import app.chat.repository as repo
 
 router = APIRouter(prefix="/chat", tags=["chat"])
+
+
+@router.get("/voice-token")
+async def dashboard_voice_token(user: dict = Depends(require_auth)):
+    """Return a short-lived ElevenLabs ConvAI URL for the dashboard operator."""
+    api_key = os.getenv("ELEVENLABS_API_KEY")
+    agent_id = os.getenv("ELEVENLABS_DRIVER_AGENT_ID", os.getenv("ELEVENLABS_AGENT_ID"))
+    if not api_key or not agent_id:
+        raise HTTPException(status_code=503, detail="Servicio de voz no configurado")
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            response = await client.get(
+                "https://api.elevenlabs.io/v1/convai/conversation/get-signed-url",
+                headers={"xi-api-key": api_key},
+                params={"agent_id": agent_id},
+            )
+    except httpx.RequestError as exc:
+        raise HTTPException(status_code=502, detail="No se pudo conectar con el servicio de voz") from exc
+    if response.status_code >= 400:
+        raise HTTPException(status_code=502, detail="ElevenLabs rechazó la sesión de voz")
+    payload = response.json()
+    if not payload.get("signed_url"):
+        raise HTTPException(status_code=502, detail="ElevenLabs no devolvió una sesión válida")
+    return {"signed_url": payload["signed_url"]}
 
 
 class LiviActionPreview(BaseModel):
