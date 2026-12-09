@@ -791,6 +791,8 @@ def _operational_snapshot(cur, viewer_user_id: str | None = None):
                EXISTS (
                    SELECT 1 FROM livre_driver_device_sessions ds
                     WHERE ds.user_id = a.user_id
+                      AND ds.active = TRUE
+                      AND ds.revoked_at IS NULL
                ) AS has_app_session
         FROM livre_driver_accounts a
         JOIN livre_users u ON u.id = a.user_id
