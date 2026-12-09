@@ -34,6 +34,11 @@ from app.core.outbox import run_once
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    try:
+        from app.maintenance.close_stale_trips import close_stale_trips
+        close_stale_trips()
+    except Exception as exc:  # noqa: BLE001
+        print(f">>> [CLEANUP] error: {exc}", flush=True)
     validate_runtime_config()
     init_db()
     if AUTO_MIGRATE:
