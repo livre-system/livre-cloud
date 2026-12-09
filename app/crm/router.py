@@ -793,6 +793,10 @@ def _operational_snapshot(cur, viewer_user_id: str | None = None):
                     WHERE ds.user_id = a.user_id
                       AND ds.active = TRUE
                       AND ds.revoked_at IS NULL
+                      AND ds.last_seen_at >= (
+                          date_trunc('day', NOW() AT TIME ZONE 'America/Argentina/Buenos_Aires')
+                          AT TIME ZONE 'America/Argentina/Buenos_Aires'
+                      )
                ) AS has_app_session
         FROM livre_driver_accounts a
         JOIN livre_users u ON u.id = a.user_id
