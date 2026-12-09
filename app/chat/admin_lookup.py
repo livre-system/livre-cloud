@@ -5,7 +5,10 @@ Si algo falla, devuelve cadena vacía y deja registro en logs: el chat no se cor
 """
 
 import re
+import time
 import unicodedata
+
+import httpx
 
 from app.core.database import get_cursor
 
@@ -338,6 +341,35 @@ def execute_tool(name: str, args: dict) -> str:
 
 # ── Ubicación en vivo y viajes activos (solo lectura) ──
 
+_STREET_CACHE: dict[tuple, tuple[float, str]] = {}
+
+
+def _nearest_street(lat: float, lon: float) -> str | None:
+    """Calle más cercana a una coordenada (OpenStreetMap). Cacheado 10 min para no pegarle seguido."""
+    key = (round(float(lat), 4), round(float(lon), 4))
+    cached = _STREET_CACHE.get(key)
+    if cached and cached[0] > time.time():
+        return cached[1]
+    try:
+        response = httpx.get(
+            "https://nominatim.openstreetmap.org/reverse",
+            params={"lat": lat, "lon": lon, "format": "jsonv2", "zoom": 18, "addressdetails": 1, "accept-language": "es"},
+            headers={"User-Agent": "LivreCloud/1.0 (operaciones)"},
+            timeout=8,
+        )
+        data = response.json()
+        address = data.get("address", {}) or {}
+        road = address.get("road") or address.get("pedestrian") or address.get("footway")
+        area = address.get("neighbourhood") or address.get("suburb") or address.get("city_district")
+        label = (f"{road}" + (f", {area}" if area else "")) if road else (data.get("display_name") or None)
+    except Exception as exc:  # noqa: BLE001
+        print(f">>> ADMIN LOOKUP reverse geocode error: {exc}", flush=True)
+        label = None
+    if label:
+        _STREET_CACHE[key] = (time.time() + 600, label)
+    return label
+
+
 def driver_location(query: str) -> str:
     words = _words(query)
     if not words:
@@ -368,6 +400,10 @@ def driver_location(query: str) -> str:
                 when = r["location_updated_at"].isoformat() if r.get("location_updated_at") else "hora desconocida"
                 pos = f"lat {r['current_latitude']}, lon {r['current_longitude']} (última actualización {when})"
             state = "activo" if r.get("active") else "inactivo"
+            if r["current_latitude"] is not None:
+                street = _nearest_street(r["current_latitude"], r["current_longitude"])
+                if street:
+                    pos += f"; calle más cercana: {street} (es la calle más próxima al punto, no necesariamente la esquina exacta)"
             lines.append(f"- {r['name']} ({state}, estado {r.get('operational_status') or 'sin dato'}): {pos}.")
         return "Ubicación de choferes que coinciden:\n" + "\n".join(lines)
     except Exception as exc:  # noqa: BLE001
