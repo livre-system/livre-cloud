@@ -568,6 +568,7 @@ def execute_tool(name: str, args: dict) -> str:  # noqa: F811
 
 _STATE_MAP = {
     "asignar": ("searching", "pending"), "para asignar": ("searching", "pending"), "buscando": ("searching", "pending"),
+    "pendiente": ("searching", "pending"), "pendientes": ("searching", "pending"), "sin asignar": ("searching", "pending"), "sin chofer": ("searching", "pending"),
     "en curso": ("assigned", "arriving", "in_progress"), "curso": ("assigned", "arriving", "in_progress"),
     "programados": ("scheduled",), "programado": ("scheduled",),
     "conflicto": ("conflict",), "en conflicto": ("conflict",),
@@ -583,6 +584,9 @@ _STATE_LABEL = {"searching": "para asignar", "pending": "para asignar", "assigne
 def list_trips(estado: str = "", desde: str = "", hasta: str = "", limite: int = 15) -> str:
     estado = _norm(estado or "").strip()
     statuses = _STATE_MAP.get(estado)
+    if estado and not statuses:
+        return ("No reconozco el estado '" + estado + "'. Estados válidos: para asignar (pendientes), en curso, "
+                "programados, en conflicto, perdidos, cancelados, finalizados.")
     where, params = ["1=1"], []
     if statuses:
         where.append("t.status = ANY(%s)")
