@@ -334,3 +334,111 @@ def execute_tool(name: str, args: dict) -> str:
     if name == "ver_tarifa":
         return tariff_summary() or "No hay tarifa configurada."
     return f"Herramienta desconocida: {name}"
+
+
+# ── Ubicación en vivo y viajes activos (solo lectura) ──
+
+def driver_location(query: str) -> str:
+    words = _words(query)
+    if not words:
+        return ""
+    try:
+        where = " AND ".join([f"{_ai('u.name')} LIKE %s"] * len(words))
+        with get_cursor() as cur:
+            cur.execute(
+                f"""
+                SELECT u.name, a.active, a.operational_status,
+                       a.current_latitude, a.current_longitude, a.location_updated_at
+                  FROM livre_driver_accounts a
+                  JOIN livre_users u ON u.id = a.user_id
+                 WHERE {where}
+                 ORDER BY u.name NULLS LAST
+                 LIMIT 5
+                """,
+                [f"%{w}%" for w in words],
+            )
+            rows = cur.fetchall()
+        if not rows:
+            return ""
+        lines = []
+        for r in rows:
+            if r["current_latitude"] is None:
+                pos = "sin ubicación reportada"
+            else:
+                when = r["location_updated_at"].isoformat() if r.get("location_updated_at") else "hora desconocida"
+                pos = f"lat {r['current_latitude']}, lon {r['current_longitude']} (última actualización {when})"
+            state = "activo" if r.get("active") else "inactivo"
+            lines.append(f"- {r['name']} ({state}, estado {r.get('operational_status') or 'sin dato'}): {pos}.")
+        return "Ubicación de choferes que coinciden:\n" + "\n".join(lines)
+    except Exception as exc:  # noqa: BLE001
+        print(f">>> ADMIN LOOKUP location error: {exc}", flush=True)
+        return ""
+
+
+def active_trips(query: str = "") -> str:
+    words = _words(query)
+    try:
+        with get_cursor() as cur:
+            if words:
+                where = " AND ".join([f"({_ai('t.tracking_driver_name')} LIKE %s)"] * len(words))
+                cur.execute(
+                    f"""
+                    SELECT t.id, t.status, t.origen, t.destino, t.tracking_driver_name, t.tracking_plate
+                      FROM livi_trips t
+                     WHERE t.status NOT IN ('completed', 'cancelled') AND {where}
+                     ORDER BY t.updated_at DESC NULLS LAST LIMIT 10
+                    """,
+                    [f"%{w}%" for w in words],
+                )
+            else:
+                cur.execute(
+                    """
+                    SELECT t.id, t.status, t.origen, t.destino, t.tracking_driver_name, t.tracking_plate
+                      FROM livi_trips t
+                     WHERE t.status NOT IN ('completed', 'cancelled')
+                     ORDER BY t.updated_at DESC NULLS LAST LIMIT 10
+                    """
+                )
+            rows = cur.fetchall()
+        if not rows:
+            return "No hay viajes activos que coincidan."
+        lines = [
+            f"- Viaje {r['id']}: {r['status']}; {r.get('origen') or '?'} → {r.get('destino') or '?'}; "
+            f"chofer {r.get('tracking_driver_name') or 'sin asignar'}, patente {r.get('tracking_plate') or 'sin dato'}."
+            for r in rows
+        ]
+        return "Viajes activos:\n" + "\n".join(lines)
+    except Exception as exc:  # noqa: BLE001
+        print(f">>> ADMIN LOOKUP active trips error: {exc}", flush=True)
+        return ""
+
+
+TOOL_SPECS += [
+    {
+        "name": "ubicacion_chofer",
+        "description": "Dónde está un chofer ahora (última posición GPS reportada por su APK), con estado y hora de la última actualización.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"nombre": {"type": "STRING", "description": "Nombre o apellido del chofer"}},
+            "required": ["nombre"],
+        },
+    },
+    {
+        "name": "viajes_activos",
+        "description": "Viajes en curso o pendientes (no completados ni cancelados), opcionalmente filtrados por chofer.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"chofer": {"type": "STRING", "description": "Nombre del chofer (opcional)"}},
+        },
+    },
+]
+
+_execute_base = execute_tool
+
+
+def execute_tool(name: str, args: dict) -> str:  # noqa: F811  (extiende el ejecutor base)
+    if name == "ubicacion_chofer":
+        return driver_location(str(args.get("nombre", ""))) or "No hay choferes que coincidan con ese nombre."
+    if name == "viajes_activos":
+        return active_trips(str(args.get("chofer", "") or ""))
+    return _execute_base(name, args)
