@@ -1071,7 +1071,10 @@ def _build_system_prompt(user_id: str, query: str = "", chat_id: str | None = No
     # toda la memoria histórica puede generar prompts de decenas de MB.
     memory_text = semantic_text or _get_all_memory(user_id, chat_id)
 
-    operational_text = _get_operational_context(query)
+    operational_text = _get_operational_context(query) if with_lookup else ""
+    # El texto de "fuente local" con instrucciones de "no encontré" contamina la respuesta: fuera del camino con herramientas.
+    if not with_lookup and memory_text:
+        memory_text = "\n".join(l for l in memory_text.splitlines() if "Consulta operativa:" not in l and "no se encontró un registro" not in l)
     from app.chat.admin_lookup import admin_context
     lookup_text = admin_context(query) if with_lookup else ""
     if lookup_text:
