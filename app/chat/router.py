@@ -289,6 +289,8 @@ def _person_search_words(query: str) -> list[str]:
         "chofer", "choferes", "conductor", "conductores", "cliente", "clientes", "registrado", "registrada",
         "datos", "tenes", "tienes", "tiene", "de", "del", "la", "las", "el", "los", "su", "sus",
         "estado", "ubicacion", "ubicación", "actual", "por", "favor", "decime", "dime", "me",
+        "auto", "autos", "maneja", "manejo", "conduce", "usa", "vehiculo", "vehículo", "vehiculos", "vehículos",
+        "patente", "dominio", "modelo", "marca", "tiene", "tienen", "maneja", "trabaja", "anda",
     }
     return [token for token in _name_tokens(query) if token not in {_name_tokens(word)[0] if _name_tokens(word) else word for word in stopwords} and not token.isdigit() and len(token) > 1]
 
