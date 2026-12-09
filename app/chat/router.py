@@ -20,7 +20,7 @@ from app.memory.repository import search_memory_by_embedding
 from app.memory.structured_ingestion import search_structured_knowledge
 from app.core.database import get_cursor, get_cursor_dep
 from app.core.encryption import decrypt
-from app.chat.models import ChatRequest, SynthesizeRequest
+from app.chat.models import ChatRequest, Message, SynthesizeRequest
 from app.chat.actions import make_proposal, read_proposal, require_text, require_money
 from app.mobility.router import request_trip, quote_trip
 from app.mobility.schemas import TripRequest, TripQuoteRequest
@@ -1169,6 +1169,21 @@ def delete_chat(chat_id: str, user: dict = Depends(require_auth)):
 
 
 # ── Chat (enviar mensaje) ─────────────────────────────────────────────────────
+
+class LiviVoiceQuery(BaseModel):
+    question: str = Field(min_length=1, max_length=1000)
+    chat_id: str | None = None
+
+
+@router.post("/voice-query")
+def livi_voice_query(body: LiviVoiceQuery, user: dict = Depends(require_auth)):
+    """Misma lógica que el chat de texto, para que la voz responda igual que el chat."""
+    question = body.question.strip()
+    if not question:
+        raise HTTPException(status_code=422, detail="Pregunta vacía")
+    result = chat(ChatRequest(messages=[Message(role="user", content=question)], chat_id=body.chat_id), user)
+    return {"reply": result.get("reply", ""), "chat_id": result.get("chat_id")}
+
 
 @router.post("")
 def chat(body: ChatRequest, user: dict = Depends(require_auth)):
