@@ -21,6 +21,7 @@ Idempotente: un conversation_id = un viaje. Si ElevenLabs reintenta, devuelve OK
 El registro y el seguimiento son propios de Livre; MAGIIS no participa.
 """
 
+from app.mobility.address import short_address
 import hashlib
 import hmac
 import json
@@ -694,10 +695,11 @@ def _save_trip(
                  service_type_id, service_type_name, fare, quote_id,
                  original_fare, discount_percentage, discount_amount, final_fare, fare_source,
                  activity_type, source, status, scheduled_at, payment_status, payment_method,
-                 payment_provider, paid_at, payment_reference, created_at, updated_at)
+                 payment_provider, paid_at, payment_reference, created_at, updated_at,
+                 origen_corta, destino_corta)
                  VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NULL, NULL,
                          %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                         %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                         %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             RETURNING id;
             """,
             (
@@ -729,6 +731,8 @@ def _save_trip(
                 payment_reference,
                 datetime.now(timezone.utc),
                 datetime.now(timezone.utc),
+                short_address(origen),
+                short_address(destino),
             ),
         )
         return cur.fetchone()["id"], tracking_token
