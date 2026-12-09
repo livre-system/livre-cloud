@@ -469,6 +469,38 @@ def _is_last_company_trip_query(query: str) -> bool:
     )
 
 
+def _is_pending_trips_query(query: str) -> bool:
+    normalized = re.sub(r"[^a-z0-9áéíóúüñ]+", " ", str(query or "").casefold()).strip()
+    return bool(re.search(r"\b(pendiente|pendientes|para asignar|sin asignar|sin chofer)\b", normalized)
+                and re.search(r"\bviaje\b|\bviajes\b", normalized))
+
+
+def _pending_trips_reply() -> str:
+    """Respuesta fija desde la base: viajes sin chofer (para asignar), sin depender del modelo."""
+    from zoneinfo import ZoneInfo
+    tz = ZoneInfo("America/Argentina/Buenos_Aires")
+    try:
+        with get_cursor() as pend_cur:
+            pend_cur.execute("""
+                SELECT id, origen, destino, created_at, final_fare
+                FROM livi_trips
+                WHERE status IN ('searching', 'pending')
+                ORDER BY created_at DESC NULLS LAST, id DESC
+                LIMIT 20
+            """)
+            rows = pend_cur.fetchall()
+    except Exception as exc:
+        logging.getLogger(__name__).exception("Pending trips lookup failed: %s", exc)
+        return "No pude consultar los viajes para asignar en este momento."
+    if not rows:
+        return "En la base no hay viajes para asignar (estado pendiente o buscando) en este momento."
+    lines = [f"Hay {len(rows)} viaje(s) para asignar (mostrando los más recientes):"]
+    for r in rows:
+        when = r["created_at"].astimezone(tz).strftime("%d/%m %H:%M") if r.get("created_at") else "sin fecha"
+        lines.append(f"- #{r['id']} {when}: {r.get('origen') or '?'} → {r.get('destino') or '?'}")
+    return "\n".join(lines)
+
+
 def _last_company_trip_reply() -> str:
     """Respuesta fija desde la base: el viaje con fecha de creación más reciente."""
     from zoneinfo import ZoneInfo
@@ -1598,8 +1630,8 @@ def chat(body: ChatRequest, user: dict = Depends(require_auth)):
         if _is_yesterday_query(query) and not re.search(r"\b(conductor|conductores|chofer|choferes|vehículo|vehiculo|pasajero|cliente|viaje|viajes|tarifa|precio|whatsapp)\b", str(query or '').casefold()):
             early_direct = _yesterday_summary_reply(query)
         else:
-            early_direct = _last_company_trip_reply() if _is_last_company_trip_query(query) else ((_first_company_trip_reply() if _is_first_company_trip_query(query) else _direct_operational_reply(query, chat_id=chat_id)) if _RULES_FIRST else None)
-        early_direct = pending_reply or (early_direct if (_RULES_FIRST or _is_last_company_trip_query(query)) else None)
+            early_direct = _pending_trips_reply() if _is_pending_trips_query(query) else _last_company_trip_reply() if _is_last_company_trip_query(query) else ((_first_company_trip_reply() if _is_first_company_trip_query(query) else _direct_operational_reply(query, chat_id=chat_id)) if _RULES_FIRST else None)
+        early_direct = pending_reply or (early_direct if (_RULES_FIRST or _is_last_company_trip_query(query) or _is_pending_trips_query(query)) else None)
         if early_direct:
             repo.save_message(chat_id, "user", query)
             save_message_to_memory(user["id"], "user", query, chat_id)
@@ -1679,8 +1711,8 @@ def chat_stream(body: ChatRequest, user: dict = Depends(require_auth)):
         if _is_yesterday_query(query) and not re.search(r"\b(conductor|conductores|chofer|choferes|vehículo|vehiculo|pasajero|cliente|viaje|viajes|tarifa|precio|whatsapp)\b", str(query or '').casefold()):
             early_direct = _yesterday_summary_reply(query)
         else:
-            early_direct = _last_company_trip_reply() if _is_last_company_trip_query(query) else ((_first_company_trip_reply() if _is_first_company_trip_query(query) else _direct_operational_reply(query, chat_id=chat_id)) if _RULES_FIRST else None)
-        early_direct = pending_reply or (early_direct if (_RULES_FIRST or _is_last_company_trip_query(query)) else None)
+            early_direct = _pending_trips_reply() if _is_pending_trips_query(query) else _last_company_trip_reply() if _is_last_company_trip_query(query) else ((_first_company_trip_reply() if _is_first_company_trip_query(query) else _direct_operational_reply(query, chat_id=chat_id)) if _RULES_FIRST else None)
+        early_direct = pending_reply or (early_direct if (_RULES_FIRST or _is_last_company_trip_query(query) or _is_pending_trips_query(query)) else None)
         if early_direct:
             def direct_stream():
                 repo.save_message(chat_id, "user", query)
