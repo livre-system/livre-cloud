@@ -1071,7 +1071,16 @@ def _safe_quote(origin: str, destination: str) -> dict:
     try:
         return compute_trip_quote(TripQuoteRequest(origin=origin, destination=destination))
     except _HTTPException as exc:
-        raise RuntimeError(f"No encontré una de las direcciones ({origin} / {destination}). Pedí que la escriba con calle y altura, en Bahía Blanca.") from exc
+        from app.integrations.google_maps import geocode_suggestions
+        from app.integrations.nominatim import geocode_address as _geo
+        bad = []
+        for label in (origin, destination):
+            try:
+                _geo(label)
+            except Exception:  # noqa: BLE001
+                bad.append(label)
+        names = " y ".join(f"'{b}'" for b in bad) or f"'{origin}' / '{destination}'"
+        raise RuntimeError(f"No pude ubicar {names} en Bahía Blanca. Pedí al operador que confirme la dirección con altura, por ejemplo 'Vieites 100, Bahía Blanca'.") from exc
 
 
 def _trip_tool(name: str, args: dict, user_id: str, chat_id: str | None) -> str:
@@ -1196,7 +1205,7 @@ def _build_system_prompt(user_id: str, query: str = "", chat_id: str | None = No
         + (f"Contexto operativo relevante:\n{memory_text}\n\n" if memory_text else "")
         + f"Estilo:\n{style_context['sources']['style']}\n\n"
         + "Rol de LIVI dentro del dashboard:\n"
-        + "Herramientas: para choferes, vehículos, patentes, propietarios, comisiones o tarifa, consultá con buscar_chofer, buscar_vehiculo, buscar_propietario, resumen_comisiones_mes o ver_tarifa antes de responder; para dónde está un chofer usá ubicacion_chofer y para viajes en curso usá viajes_activos; para cotizar usá cotizar_viaje. Para crear un viaje usá proponer_viaje y decí que queda pendiente de confirmación: nunca digas que fue creado hasta que el operador confirme. Si una búsqueda no encuentra nada, decilo y pedí el dato que falta. Nunca inventes nombres, patentes ni montos.\n\n"
+        + "Herramientas: para choferes, vehículos, patentes, propietarios, comisiones o tarifa, consultá con buscar_chofer, buscar_vehiculo, buscar_propietario, resumen_comisiones_mes o ver_tarifa antes de responder; para dónde está un chofer usá ubicacion_chofer y para viajes en curso usá viajes_activos; para cotizar usá cotizar_viaje. Si una herramienta devuelve error, decí el error exacto y qué dato falta; nunca inventes etapas, funciones futuras ni limitaciones que no estén en las herramientas. Para la dirección exacta de un chofer usá ubicacion_chofer y decí la calle y el número si aparece. Para crear un viaje usá proponer_viaje y decí que queda pendiente de confirmación: nunca digas que fue creado hasta que el operador confirme. Si una búsqueda no encuentra nada, decilo y pedí el dato que falta. Nunca inventes nombres, patentes ni montos.\n\n"
         + "El usuario es un operador autenticado de Livre y este chat tiene acceso de solo lectura a los datos operativos incluidos arriba. "
         + "Cuando pregunte por números, viajes, estados, choferes, mensajes, comisiones o pagos, respondé usando esos datos concretos y aclarando el período o alcance disponible. "
         + "Nunca digas que no tenés acceso a la información interna si la respuesta está en 'Datos operativos actuales' o 'Contexto operativo relevante'. "

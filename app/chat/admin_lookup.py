@@ -360,6 +360,8 @@ def _nearest_street(lat: float, lon: float) -> str | None:
         data = response.json()
         address = data.get("address", {}) or {}
         road = address.get("road") or address.get("pedestrian") or address.get("footway")
+        if road and address.get("house_number"):
+            road = f"{road} {address['house_number']}"
         area = address.get("neighbourhood") or address.get("suburb") or address.get("city_district")
         label = (f"{road}" + (f", {area}" if area else "")) if road else (data.get("display_name") or None)
     except Exception as exc:  # noqa: BLE001
