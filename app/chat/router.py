@@ -460,6 +460,43 @@ def _is_first_company_trip_query(query: str) -> bool:
     )
 
 
+def _is_last_company_trip_query(query: str) -> bool:
+    normalized = re.sub(r"[^a-z0-9áéíóúüñ]+", " ", str(query or "").casefold()).strip()
+    return bool(
+        re.search(r"\b(ultimo|último|ultimos|últimos|reciente|recientemente)\b", normalized)
+        and re.search(r"\bviaje\b", normalized)
+        and not re.search(r"\b(ultimos|últimos)\b", normalized)
+    )
+
+
+def _last_company_trip_reply() -> str:
+    """Respuesta fija desde la base: el viaje con fecha de creación más reciente."""
+    from zoneinfo import ZoneInfo
+    try:
+        with get_cursor() as last_cur:
+            last_cur.execute("""
+                SELECT id, status, passenger_name, origen, destino, final_fare, created_at, updated_at,
+                       COALESCE(tracking_driver_name, '') AS driver_name
+                FROM livi_trips
+                WHERE created_at IS NOT NULL
+                ORDER BY created_at DESC, id DESC
+                LIMIT 1
+            """)
+            trip = last_cur.fetchone()
+    except Exception as exc:
+        logging.getLogger(__name__).exception("Last company trip lookup failed: %s", exc)
+        return "No pude consultar el último viaje en este momento."
+    if not trip:
+        return "La base no tiene viajes con fecha registrada."
+    when = trip["created_at"].astimezone(ZoneInfo("America/Argentina/Buenos_Aires")).strftime("%d/%m/%Y %H:%M")
+    return (
+        f"El último viaje creado fue el #{trip['id']} el {when} (hora Argentina). "
+        f"Estado: {trip['status'] or 'sin estado'}. {trip['origen'] or '?'} → {trip['destino'] or '?'}. "
+        f"Pasajero: {trip['passenger_name'] or '—'}. Chofer: {trip['driver_name'] or 'sin asignar'}. "
+        f"Tarifa: {trip['final_fare'] or '—'}."
+    )
+
+
 def _first_company_trip_reply() -> str:
     try:
         with get_cursor() as first_cur:
@@ -1561,8 +1598,8 @@ def chat(body: ChatRequest, user: dict = Depends(require_auth)):
         if _is_yesterday_query(query) and not re.search(r"\b(conductor|conductores|chofer|choferes|vehículo|vehiculo|pasajero|cliente|viaje|viajes|tarifa|precio|whatsapp)\b", str(query or '').casefold()):
             early_direct = _yesterday_summary_reply(query)
         else:
-            early_direct = (_first_company_trip_reply() if _is_first_company_trip_query(query) else _direct_operational_reply(query, chat_id=chat_id)) if _RULES_FIRST else None
-        early_direct = pending_reply or (early_direct if _RULES_FIRST else None)
+            early_direct = _last_company_trip_reply() if _is_last_company_trip_query(query) else ((_first_company_trip_reply() if _is_first_company_trip_query(query) else _direct_operational_reply(query, chat_id=chat_id)) if _RULES_FIRST else None)
+        early_direct = pending_reply or (early_direct if (_RULES_FIRST or _is_last_company_trip_query(query)) else None)
         if early_direct:
             repo.save_message(chat_id, "user", query)
             save_message_to_memory(user["id"], "user", query, chat_id)
@@ -1642,8 +1679,8 @@ def chat_stream(body: ChatRequest, user: dict = Depends(require_auth)):
         if _is_yesterday_query(query) and not re.search(r"\b(conductor|conductores|chofer|choferes|vehículo|vehiculo|pasajero|cliente|viaje|viajes|tarifa|precio|whatsapp)\b", str(query or '').casefold()):
             early_direct = _yesterday_summary_reply(query)
         else:
-            early_direct = (_first_company_trip_reply() if _is_first_company_trip_query(query) else _direct_operational_reply(query, chat_id=chat_id)) if _RULES_FIRST else None
-        early_direct = pending_reply or (early_direct if _RULES_FIRST else None)
+            early_direct = _last_company_trip_reply() if _is_last_company_trip_query(query) else ((_first_company_trip_reply() if _is_first_company_trip_query(query) else _direct_operational_reply(query, chat_id=chat_id)) if _RULES_FIRST else None)
+        early_direct = pending_reply or (early_direct if (_RULES_FIRST or _is_last_company_trip_query(query)) else None)
         if early_direct:
             def direct_stream():
                 repo.save_message(chat_id, "user", query)
