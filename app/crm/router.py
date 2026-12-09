@@ -769,6 +769,14 @@ def update_trip_tracking(
     return {"status": "updated", "trip_id": trip_id, "location_visible_at": row[0]}
 
 
+
+def _local_midnight_utc():
+    """Medianoche de hoy en Buenos Aires, expresada en UTC."""
+    from zoneinfo import ZoneInfo
+    now_local = datetime.now(ZoneInfo("America/Argentina/Buenos_Aires"))
+    midnight = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
+    return midnight.astimezone(timezone.utc)
+
 def _operational_snapshot(cur, viewer_user_id: str | None = None):
     """Returns one consistent Livre snapshot of accounts, trips and GPS."""
     location_cutoff = datetime.now(timezone.utc) - timedelta(minutes=2)
@@ -858,6 +866,7 @@ def _operational_snapshot(cur, viewer_user_id: str | None = None):
             "driverUserId": str(row["user_id"]),
             "driverName": driver_name,
             "sessionActive": session_active,
+            "gpsLostToday": bool(last_seen and last_seen >= _local_midnight_utc() and not session_active),
             "locationEligible": location_is_recent,
             "operationalStatus": operational_status,
             "operationalLabel": operational_label,
