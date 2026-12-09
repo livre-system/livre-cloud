@@ -1548,7 +1548,7 @@ def chat(body: ChatRequest, user: dict = Depends(require_auth)):
         if _is_yesterday_query(query) and not re.search(r"\b(conductor|conductores|chofer|choferes|vehículo|vehiculo|pasajero|cliente|viaje|viajes|tarifa|precio|whatsapp)\b", str(query or '').casefold()):
             early_direct = _yesterday_summary_reply(query)
         else:
-            early_direct = _first_company_trip_reply() if _is_first_company_trip_query(query) else _direct_operational_reply(query, chat_id=chat_id)
+            early_direct = (_first_company_trip_reply() if _is_first_company_trip_query(query) else _direct_operational_reply(query, chat_id=chat_id)) if _RULES_FIRST else None
         early_direct = pending_reply or (early_direct if _RULES_FIRST else None)
         if early_direct:
             repo.save_message(chat_id, "user", query)
@@ -1576,7 +1576,7 @@ def chat(body: ChatRequest, user: dict = Depends(require_auth)):
         logging.getLogger(__name__).info("[CHAT DEBUG] prompt_chars=%d message_chars=%d messages=%d provider=%s", len(system_prompt), sum(len(m["content"]) for m in chat_messages), len(chat_messages), body.provider)
         messages = [{"role": "system", "content": system_prompt}] + chat_messages
         direct_reply = _direct_operational_reply(query, chat_id=chat_id) if _RULES_FIRST else None
-        deterministic = direct_reply or _deterministic_reply(query)
+        deterministic = direct_reply or (_deterministic_reply(query) if _RULES_FIRST else None)
         if deterministic:
             reply = deterministic
         else:
@@ -1627,7 +1627,7 @@ def chat_stream(body: ChatRequest, user: dict = Depends(require_auth)):
         if _is_yesterday_query(query) and not re.search(r"\b(conductor|conductores|chofer|choferes|vehículo|vehiculo|pasajero|cliente|viaje|viajes|tarifa|precio|whatsapp)\b", str(query or '').casefold()):
             early_direct = _yesterday_summary_reply(query)
         else:
-            early_direct = _first_company_trip_reply() if _is_first_company_trip_query(query) else _direct_operational_reply(query, chat_id=chat_id)
+            early_direct = (_first_company_trip_reply() if _is_first_company_trip_query(query) else _direct_operational_reply(query, chat_id=chat_id)) if _RULES_FIRST else None
         early_direct = pending_reply or (early_direct if _RULES_FIRST else None)
         if early_direct:
             def direct_stream():
@@ -1658,7 +1658,7 @@ def chat_stream(body: ChatRequest, user: dict = Depends(require_auth)):
         logging.getLogger(__name__).info("[CHAT DEBUG] prompt_chars=%d message_chars=%d messages=%d provider=%s", len(system_prompt), sum(len(m["content"]) for m in chat_messages), len(chat_messages), body.provider)
         messages = [{"role": "system", "content": system_prompt}] + chat_messages
         direct_reply = _direct_operational_reply(query, chat_id=chat_id) if _RULES_FIRST else None
-        deterministic = direct_reply or _deterministic_reply(query)
+        deterministic = direct_reply or (_deterministic_reply(query) if _RULES_FIRST else None)
         llm = None if deterministic else get_llm_provider(body.provider)
 
         full_reply = []
