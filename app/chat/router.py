@@ -542,6 +542,10 @@ def _direct_operational_reply(query: str, request: Request | None = None, chat_i
     """Respuestas deterministas; conserva entidad operativa para referencias futuras."""
     text = str(query or '').strip()
     low = text.casefold()
+    # Preguntas sobre vehículos o patentes van al modelo con herramientas de solo lectura,
+    # no a las reglas fijas (que listan pasajeros y choferes sin el vehículo).
+    if re.search(r"\b(auto|autos|coche|coches|vehiculo|vehículo|vehiculos|vehículos|patente|maneja|conduce)\b", low):
+        return None
     yesterday = _yesterday_summary_reply(query) if _is_yesterday_query(query) else None
     if yesterday:
         return yesterday
