@@ -1048,6 +1048,7 @@ def _run_tool_chain(system_prompt: str, chat_messages: list[dict]) -> str:
         chain.append(("gemini", gmodel, lambda m: (generate_with_tools(
             system_prompt, chat_messages, TOOL_SPECS, execute_tool, model=m, keys=gemini_keys), [])))
 
+    print(f">>> [LLM] cadena={[name for name, _, _ in chain] or 'VACIA'}", flush=True)
     last_error = None
     for name, model, run in chain:
         started = time.time()
