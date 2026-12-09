@@ -35,6 +35,11 @@ from app.core.outbox import run_once
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     try:
+        from app.voice.dashboard_agent_prompt import patch_dashboard_prompt
+        patch_dashboard_prompt()
+    except Exception as exc:  # noqa: BLE001
+        print(f">>> [ELEVEN PROMPT] error: {exc}", flush=True)
+    try:
         from app.maintenance.close_stale_trips import close_stale_trips
         close_stale_trips()
     except Exception as exc:  # noqa: BLE001
