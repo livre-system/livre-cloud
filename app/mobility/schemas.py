@@ -2,7 +2,9 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
+
+from app.mobility.address import short_address
 
 from app.mobility.status import TripStatus
 DriverOperationalStatus = Literal["available", "unavailable", "out_of_service"]
@@ -69,9 +71,17 @@ class PublicTrip(BaseModel):
     id: int
     origin: str
     destination: str
+    origin_short: str | None = None
+    destination_short: str | None = None
     status: str
     created_at: datetime | None = None
     driver_name: str | None = None
+
+    @model_validator(mode="after")
+    def _fill_short_addresses(self):
+        self.origin_short = self.origin_short or short_address(self.origin)
+        self.destination_short = self.destination_short or short_address(self.destination)
+        return self
     plate: str | None = None
     vehicle_model: str | None = None
     vehicle_color: str | None = None
