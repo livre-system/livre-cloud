@@ -27,6 +27,8 @@ def patch_dashboard_prompt() -> None:
             return
         prompt = current.json()["conversation_config"]["agent"]["prompt"]
         prompt["prompt"] = PROMPT
+        if prompt.get("tool_ids"):
+            prompt.pop("tools", None)
         resp = httpx.patch(url, headers=headers, json={"conversation_config": {"agent": {"prompt": prompt}}}, timeout=15)
         print(f">>> [ELEVEN PROMPT] PATCH {resp.status_code} {resp.text[:200] if resp.status_code >= 400 else 'ok'}", flush=True)
     except Exception as exc:  # noqa: BLE001
