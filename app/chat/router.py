@@ -1032,6 +1032,10 @@ def _build_system_prompt(user_id: str, query: str = "", chat_id: str | None = No
     memory_text = semantic_text or _get_all_memory(user_id, chat_id)
 
     operational_text = _get_operational_context(query)
+    from app.chat.admin_lookup import admin_context
+    lookup_text = admin_context(query)
+    if lookup_text:
+        operational_text = (operational_text + "\n\n" if operational_text else "") + lookup_text
     print(f">>> SYSTEM PROMPT MEMORY: {len(memory_text)} chars", flush=True)
     return (
         f"Fecha y hora actual: {base_context['fecha_actual']}\n\n"

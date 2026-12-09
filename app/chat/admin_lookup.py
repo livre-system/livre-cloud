@@ -1,0 +1,274 @@
+"""Consultas de solo lectura para Livi IA (texto y voz comparten esta capa).
+
+Cada función devuelve texto listo para entrar al contexto del LLM. Nunca escribe.
+Si algo falla, devuelve cadena vacía y deja registro en logs: el chat no se corta.
+"""
+
+import re
+import unicodedata
+
+from app.core.database import get_cursor
+
+_STOPWORDS = {
+    "que", "qué", "quien", "quién", "cual", "cuál", "como", "cómo", "donde", "dónde",
+    "auto", "maneja", "conduce", "chofer", "choferes", "conductor", "conductores",
+    "vehiculo", "vehículo", "vehiculos", "vehículos", "patente", "patentes", "dueño", "dueno",
+    "propietario", "propietarios", "comision", "comisión", "comisiones", "tarifa", "tarifas",
+    "precio", "cuanto", "cuánto", "cuantos", "cuántos", "del", "los", "las", "una", "uno",
+    "para", "por", "con", "sin", "sobre", "dame", "decime", "mostrame", "quiero", "saber",
+    "el", "la", "de", "y", "o", "en", "es", "son", "hay", "tiene", "tengo", "sabes", "sabés",
+    "me", "te", "se", "lo", "al", "un", "a", "su", "sus", "mi", "tu",
+}
+
+_PLATE_RE = re.compile(r"\b([A-Za-z]{2,3})\s?-?\s?(\d{3})\s?-?\s?([A-Za-z]{0,2})\b")
+
+
+def _norm(text: str) -> str:
+    text = unicodedata.normalize("NFKD", text or "")
+    return "".join(ch for ch in text if not unicodedata.combining(ch)).lower()
+
+
+def _words(text: str) -> list[str]:
+    out = []
+    for raw in re.findall(r"[A-Za-zÁÉÍÓÚÑáéíóúñ0-9]+", text or ""):
+        token = _norm(raw)
+        if len(token) >= 3 and token not in _STOPWORDS:
+            out.append(token)
+    return list(dict.fromkeys(out))
+
+
+def _plates(text: str) -> list[str]:
+    found = []
+    for m in _PLATE_RE.finditer(text or ""):
+        plate = "".join(m.groups()).upper()
+        found.append(plate)
+    return list(dict.fromkeys(found))
+
+
+def _fmt_vehicle(row: dict) -> str:
+    parts = [str(row.get("plate") or "sin patente")]
+    desc = " ".join(str(x) for x in [row.get("brand"), row.get("model")] if x)
+    if desc:
+        parts.append(desc)
+    if row.get("year"):
+        parts.append(str(row["year"]))
+    if row.get("color"):
+        parts.append(str(row["color"]))
+    if row.get("vehicle_type"):
+        parts.append(f"tipo {row['vehicle_type']}")
+    return ", ".join(parts)
+
+
+def find_drivers(query: str) -> str:
+    words = _words(query)
+    if not words:
+        return ""
+    try:
+        where = " AND ".join(["u.name ILIKE %s"] * len(words))
+        params = [f"%{w}%" for w in words]
+        with get_cursor() as cur:
+            cur.execute(
+                f"""
+                SELECT a.user_id, u.name, a.active, a.operational_status,
+                       dp.vehicle_owner_id
+                  FROM livre_driver_accounts a
+                  JOIN livre_users u ON u.id = a.user_id
+                  LEFT JOIN livre_crm_driver_profiles dp ON dp.driver_user_id = a.user_id
+                 WHERE {where}
+                 ORDER BY u.name NULLS LAST
+                 LIMIT 5
+                """,
+                params,
+            )
+            drivers = cur.fetchall()
+            lines = []
+            for d in drivers:
+                cur.execute(
+                    """
+                    SELECT dv.vehicle_label, dv.is_primary,
+                           cv.plate, cv.brand, cv.model, cv.year, cv.color, cv.vehicle_type
+                      FROM livre_driver_vehicles dv
+                      LEFT JOIN livre_crm_vehicles cv ON UPPER(cv.plate) = UPPER(dv.vehicle_label)
+                     WHERE dv.driver_user_id = %s
+                     ORDER BY dv.is_primary DESC NULLS LAST, dv.vehicle_label
+                    """,
+                    (d["user_id"],),
+                )
+                vehicles = cur.fetchall()
+                owner_name = None
+                if d.get("vehicle_owner_id"):
+                    cur.execute(
+                        "SELECT first_name, last_name FROM livre_crm_vehicle_owners WHERE id = %s",
+                        (d["vehicle_owner_id"],),
+                    )
+                    o = cur.fetchone()
+                    if o:
+                        owner_name = f"{o['first_name']} {o['last_name']}".strip()
+                veh_txt = "; ".join(
+                    (_fmt_vehicle(v) if v.get("brand") or v.get("model") else f"patente {v['vehicle_label']} (sin ficha)")
+                    for v in vehicles
+                ) or "sin vehículo vinculado"
+                state = "activo" if d.get("active") else "inactivo"
+                line = f"- Chofer: {d['name']} ({state}). Vehículos: {veh_txt}."
+                if owner_name:
+                    line += f" Propietario: {owner_name}."
+                lines.append(line)
+        if not lines:
+            return ""
+        return "Choferes que coinciden con la consulta:\n" + "\n".join(lines)
+    except Exception as exc:  # noqa: BLE001
+        print(f">>> ADMIN LOOKUP drivers error: {exc}", flush=True)
+        return ""
+
+
+def find_vehicles(query: str) -> str:
+    plates = _plates(query)
+    words = _words(query)
+    try:
+        with get_cursor() as cur:
+            rows = []
+            if plates:
+                cur.execute(
+                    """
+                    SELECT v.plate, v.brand, v.model, v.year, v.color, v.vehicle_type,
+                           o.first_name, o.last_name
+                      FROM livre_crm_vehicles v
+                      LEFT JOIN livre_crm_vehicle_owners o ON o.id = v.owner_id
+                     WHERE UPPER(v.plate) = ANY(%s)
+                     LIMIT 10
+                    """,
+                    (plates,),
+                )
+                rows = cur.fetchall()
+            if not rows and words:
+                where = " AND ".join(["(v.brand ILIKE %s OR v.model ILIKE %s OR v.plate ILIKE %s)"] * len(words))
+                params = [x for w in words for x in (f"%{w}%", f"%{w}%", f"%{w}%")]
+                cur.execute(
+                    f"""
+                    SELECT v.plate, v.brand, v.model, v.year, v.color, v.vehicle_type,
+                           o.first_name, o.last_name
+                      FROM livre_crm_vehicles v
+                      LEFT JOIN livre_crm_vehicle_owners o ON o.id = v.owner_id
+                     WHERE {where}
+                     ORDER BY v.plate
+                     LIMIT 10
+                    """,
+                    params,
+                )
+                rows = cur.fetchall()
+        if not rows:
+            return ""
+        lines = []
+        for r in rows:
+            owner = f" Propietario: {r['first_name']} {r['last_name']}." if r.get("first_name") else ""
+            lines.append(f"- {_fmt_vehicle(r)}.{owner}")
+        return "Vehículos que coinciden con la consulta:\n" + "\n".join(lines)
+    except Exception as exc:  # noqa: BLE001
+        print(f">>> ADMIN LOOKUP vehicles error: {exc}", flush=True)
+        return ""
+
+
+def find_owners(query: str) -> str:
+    words = _words(query)
+    if not words:
+        return ""
+    try:
+        where = " AND ".join(["(o.first_name ILIKE %s OR o.last_name ILIKE %s)"] * len(words))
+        params = [x for w in words for x in (f"%{w}%", f"%{w}%")]
+        with get_cursor() as cur:
+            cur.execute(
+                f"""
+                SELECT o.id, o.first_name, o.last_name, o.phone,
+                       COUNT(v.id) AS vehicle_count
+                  FROM livre_crm_vehicle_owners o
+                  LEFT JOIN livre_crm_vehicles v ON v.owner_id = o.id
+                 WHERE {where}
+                 GROUP BY o.id, o.first_name, o.last_name, o.phone
+                 ORDER BY o.last_name, o.first_name
+                 LIMIT 5
+                """,
+                params,
+            )
+            rows = cur.fetchall()
+        if not rows:
+            return ""
+        lines = [
+            f"- {r['first_name']} {r['last_name']}, {r['vehicle_count']} vehículo(s)"
+            + (f", tel. {r['phone']}" if r.get("phone") else "")
+            for r in rows
+        ]
+        return "Propietarios que coinciden con la consulta:\n" + "\n".join(lines)
+    except Exception as exc:  # noqa: BLE001
+        print(f">>> ADMIN LOOKUP owners error: {exc}", flush=True)
+        return ""
+
+
+def commissions_summary() -> str:
+    try:
+        with get_cursor() as cur:
+            cur.execute(
+                """
+                SELECT COUNT(*) AS trips,
+                       COALESCE(SUM(total), 0) AS total,
+                       COALESCE(SUM(commission), 0) AS commission,
+                       COUNT(*) FILTER (WHERE settled_at IS NULL) AS pending
+                  FROM livre_crm_commissions
+                 WHERE created_at >= date_trunc('month', now())
+                """
+            )
+            r = cur.fetchone()
+        if not r or not r["trips"]:
+            return "Comisiones de este mes: sin registros."
+        return (
+            f"Comisiones de este mes: {r['trips']} viaje(s), total {r['total']}, "
+            f"comisión {r['commission']}, pendientes de liquidar {r['pending']}."
+        )
+    except Exception as exc:  # noqa: BLE001
+        print(f">>> ADMIN LOOKUP commissions error: {exc}", flush=True)
+        return ""
+
+
+def tariff_summary() -> str:
+    try:
+        with get_cursor() as cur:
+            cur.execute(
+                """
+                SELECT rate_id, premium_price_per_km, premium_fixed_cost, ahorro_discount_percentage
+                  FROM livre_tariff_configuration WHERE id = 1
+                """
+            )
+            r = cur.fetchone()
+        if not r:
+            return ""
+        return (
+            f"Tarifa configurada: rate_id {r['rate_id']}, premium por km {r['premium_price_per_km']}, "
+            f"costo fijo premium {r['premium_fixed_cost']}, descuento ahorro {r['ahorro_discount_percentage']}%."
+        )
+    except Exception as exc:  # noqa: BLE001
+        print(f">>> ADMIN LOOKUP tariff error: {exc}", flush=True)
+        return ""
+
+
+_COMMISSION_RE = re.compile(r"comisi", re.I)
+_TARIFF_RE = re.compile(r"tarifa|precio|premium|descuento", re.I)
+
+
+def admin_context(query: str) -> str:
+    """Bloque de datos verificados para el contexto del LLM. Vacío si no hay nada útil."""
+    if not query:
+        return ""
+    blocks = []
+    if _plates(query):
+        blocks.append(find_vehicles(query))
+    drivers = find_drivers(query)
+    if drivers:
+        blocks.append(drivers)
+    if not _plates(query) and not drivers:
+        blocks.append(find_owners(query))
+        blocks.append(find_vehicles(query))
+    if _COMMISSION_RE.search(query):
+        blocks.append(commissions_summary())
+    if _TARIFF_RE.search(query):
+        blocks.append(tariff_summary())
+    text = "\n\n".join(b for b in blocks if b)
+    return text
