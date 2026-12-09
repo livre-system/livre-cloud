@@ -370,6 +370,16 @@ def _nearest_street(lat: float, lon: float) -> str | None:
     return label
 
 
+def _nearby_roads(lat: float, lon: float) -> list[str]:
+    """Calles que aparecen en el punto y alrededor (~30 m), sin repetir."""
+    roads: list[str] = []
+    for dlat, dlon in ((0, 0), (0.0003, 0), (0, 0.0003)):
+        label = _nearest_street(lat + dlat, lon + dlon)
+        if label and label not in roads:
+            roads.append(label)
+    return roads
+
+
 def driver_location(query: str) -> str:
     words = _words(query)
     if not words:
@@ -401,9 +411,13 @@ def driver_location(query: str) -> str:
                 pos = f"lat {r['current_latitude']}, lon {r['current_longitude']} (última actualización {when})"
             state = "activo" if r.get("active") else "inactivo"
             if r["current_latitude"] is not None:
-                street = _nearest_street(r["current_latitude"], r["current_longitude"])
-                if street:
-                    pos += f"; calle más cercana: {street} (es la calle más próxima al punto, no necesariamente la esquina exacta)"
+                roads = _nearby_roads(float(r["current_latitude"]), float(r["current_longitude"]))
+                if roads:
+                    if len(roads) >= 2:
+                        pos += (f"; calles próximas: {', '.join(roads[:3])} "
+                                f"(probablemente sobre {roads[0]} entre {roads[1]} y otra cercana; no tengo la altura exacta)")
+                    else:
+                        pos += f"; calle más cercana: {roads[0]} (sin cruce identificado)"
             lines.append(f"- {r['name']} ({state}, estado {r.get('operational_status') or 'sin dato'}): {pos}.")
         return "Ubicación de choferes que coinciden:\n" + "\n".join(lines)
     except Exception as exc:  # noqa: BLE001

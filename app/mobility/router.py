@@ -1818,13 +1818,13 @@ def driver_active_locations(
     cur.execute(
         """
         SELECT a.user_id AS driver_user_id,
-               NULLIF(TRIM(CONCAT_WS(' ', NULLIF(u.first_name, ''), NULLIF(u.last_name, ''))), '') AS driver_name,
+               COALESCE(u.name, u.username) AS driver_name,
                a.current_latitude AS latitude,
                a.current_longitude AS longitude,
                a.location_updated_at,
                a.operational_status
         FROM livre_driver_accounts a
-        JOIN users u ON u.id = a.user_id
+        JOIN livre_users u ON u.id = a.user_id
         WHERE a.active = TRUE
           AND (a.user_id = %s OR a.operational_status = 'available')
           AND a.current_latitude IS NOT NULL
