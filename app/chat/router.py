@@ -1064,16 +1064,25 @@ def _dummy_request():
                              "client": ("127.0.0.1", 0), "query_string": b""})
 
 
+def _safe_quote(origin: str, destination: str) -> dict:
+    from fastapi import HTTPException as _HTTPException
+    from app.mobility.router import compute_trip_quote
+    try:
+        return compute_trip_quote(TripQuoteRequest(origin=origin, destination=destination))
+    except _HTTPException as exc:
+        raise RuntimeError(f"No encontré una de las direcciones ({origin} / {destination}). Pedí que la escriba con calle y altura, en Bahía Blanca.") from exc
+
+
 def _trip_tool(name: str, args: dict, user_id: str, chat_id: str | None) -> str:
     import time
     origin = str(args.get("origen", "")).strip()
     destination = str(args.get("destino", "")).strip()
     if name == "cotizar_viaje":
-        quote = quote_trip(TripQuoteRequest(origin=origin, destination=destination), _dummy_request())
+        quote = _safe_quote(origin, destination)
         return f"Cotización de {origin} a {destination}: ARS {quote.get('fare')}. No se creó ningún viaje."
     if name == "proponer_viaje":
         passenger = str(args.get("pasajero", "")).strip() or "Pasajero"
-        quote = quote_trip(TripQuoteRequest(origin=origin, destination=destination), _dummy_request())
+        quote = _safe_quote(origin, destination)
         payload = {
             "origin": origin,
             "destination": destination,

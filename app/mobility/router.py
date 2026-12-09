@@ -208,6 +208,11 @@ def geocode_suggestions_for_dashboard(address: str):
 def quote_trip(payload: TripQuoteRequest, request: Request):
     """Calcula el importe con la tarifa vigente sin crear un viaje."""
     trip_action_limiter.check(client_key(request, "trip-quote"))
+    return compute_trip_quote(payload)
+
+
+def compute_trip_quote(payload: TripQuoteRequest):
+    """Cotización sin límite por IP; la usan la API y las herramientas internas de Livi."""
     origin_text = payload.origin.strip()
     destination_text = payload.destination.strip()
     distance_km = None
