@@ -1025,6 +1025,7 @@ def _get_operational_context(query: str = "") -> str:
         return ""
 
 
+_RULES_FIRST = os.getenv("LIVI_RULES_FIRST") == "1"
 _PENDING_TRIPS: dict[str, dict] = {}
 _CONFIRM_RE = re.compile(r"^\s*(s[ií]\b|confirm\w*|dale\b|hacelo|crealo|créalo)", re.I)
 _CANCEL_RE = re.compile(r"^\s*(no\b|cancel\w*|olvidalo|olvídalo)", re.I)
@@ -1413,7 +1414,7 @@ def chat(body: ChatRequest, user: dict = Depends(require_auth)):
             early_direct = _yesterday_summary_reply(query)
         else:
             early_direct = _first_company_trip_reply() if _is_first_company_trip_query(query) else _direct_operational_reply(query, chat_id=chat_id)
-        early_direct = pending_reply or early_direct
+        early_direct = pending_reply or (early_direct if _RULES_FIRST else None)
         if early_direct:
             repo.save_message(chat_id, "user", query)
             save_message_to_memory(user["id"], "user", query, chat_id)
@@ -1439,7 +1440,7 @@ def chat(body: ChatRequest, user: dict = Depends(require_auth)):
         ]
         logging.getLogger(__name__).info("[CHAT DEBUG] prompt_chars=%d message_chars=%d messages=%d provider=%s", len(system_prompt), sum(len(m["content"]) for m in chat_messages), len(chat_messages), body.provider)
         messages = [{"role": "system", "content": system_prompt}] + chat_messages
-        direct_reply = _direct_operational_reply(query, chat_id=chat_id)
+        direct_reply = _direct_operational_reply(query, chat_id=chat_id) if _RULES_FIRST else None
         deterministic = direct_reply or _deterministic_reply(query)
         if deterministic:
             reply = deterministic
@@ -1492,7 +1493,7 @@ def chat_stream(body: ChatRequest, user: dict = Depends(require_auth)):
             early_direct = _yesterday_summary_reply(query)
         else:
             early_direct = _first_company_trip_reply() if _is_first_company_trip_query(query) else _direct_operational_reply(query, chat_id=chat_id)
-        early_direct = pending_reply or early_direct
+        early_direct = pending_reply or (early_direct if _RULES_FIRST else None)
         if early_direct:
             def direct_stream():
                 repo.save_message(chat_id, "user", query)
@@ -1521,7 +1522,7 @@ def chat_stream(body: ChatRequest, user: dict = Depends(require_auth)):
         ]
         logging.getLogger(__name__).info("[CHAT DEBUG] prompt_chars=%d message_chars=%d messages=%d provider=%s", len(system_prompt), sum(len(m["content"]) for m in chat_messages), len(chat_messages), body.provider)
         messages = [{"role": "system", "content": system_prompt}] + chat_messages
-        direct_reply = _direct_operational_reply(query, chat_id=chat_id)
+        direct_reply = _direct_operational_reply(query, chat_id=chat_id) if _RULES_FIRST else None
         deterministic = direct_reply or _deterministic_reply(query)
         llm = None if deterministic else get_llm_provider(body.provider)
 
@@ -1585,7 +1586,8 @@ def chat_stream(body: ChatRequest, user: dict = Depends(require_auth)):
 @router.get("/verified")
 def verified_operational_query(query: str, request: Request, user: dict = Depends(require_auth)):
     """Consulta canónica para evitar que el LLM invente respuestas operativas."""
-    return {"reply": _direct_operational_reply(query, request), "source": "livre-cloud"}
+    # Con herramientas activas, el modelo responde; las reglas fijas solo si LIVI_RULES_FIRST=1.
+    return {"reply": _direct_operational_reply(query, request) if _RULES_FIRST else None, "source": "livre-cloud"}
 
 
 @router.get("/debug/memory")
