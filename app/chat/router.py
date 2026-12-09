@@ -1548,6 +1548,8 @@ def chat(body: ChatRequest, user: dict = Depends(require_auth)):
     try:
         # Crear chat si no viene chat_id
         chat_id = body.chat_id
+        if chat_id and not repo.get_chat(chat_id, user["id"]):
+            chat_id = None  # chat borrado: se crea uno nuevo
         if not chat_id:
             new = repo.create_chat(user["id"])
             chat_id = new["chat_id"]
@@ -1626,6 +1628,8 @@ def chat(body: ChatRequest, user: dict = Depends(require_auth)):
 def chat_stream(body: ChatRequest, user: dict = Depends(require_auth)):
     try:
         chat_id = body.chat_id
+        if chat_id and not repo.get_chat(chat_id, user["id"]):
+            chat_id = None  # chat borrado: se crea uno nuevo
 
         if not chat_id:
             new = repo.create_chat(user["id"])
