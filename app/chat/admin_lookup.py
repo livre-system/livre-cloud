@@ -494,3 +494,71 @@ def execute_tool(name: str, args: dict) -> str:  # noqa: F811  (extiende el ejec
     if name == "viajes_activos":
         return active_trips(str(args.get("chofer", "") or ""))
     return _execute_base(name, args)
+
+
+def trip_detail(trip_id: int) -> str:
+    try:
+        with get_cursor() as cur:
+            cur.execute(
+                """
+                SELECT t.id, t.status, t.origen, t.destino, t.updated_at, t.created_at,
+                       t.assigned_driver_user_id, t.tracking_driver_name, t.tracking_plate,
+                       u.name AS assigned_driver_name
+                  FROM livi_trips t
+                  LEFT JOIN livre_users u ON u.id = t.assigned_driver_user_id
+                 WHERE t.id = %s
+                """,
+                (int(trip_id),),
+            )
+            t = cur.fetchone()
+            if not t:
+                return f"No existe el viaje {trip_id}."
+            cur.execute(
+                """
+                SELECT e.event_type, e.actor_role, e.previous_status, e.new_status, e.created_at,
+                       COALESCE(u.name, e.actor_user_id) AS actor
+                  FROM livre_trip_audit_events e
+                  LEFT JOIN livre_users u ON u.id = e.actor_user_id
+                 WHERE e.trip_id = %s
+                 ORDER BY e.created_at DESC
+                 LIMIT 8
+                """,
+                (int(trip_id),),
+            )
+            events = cur.fetchall()
+        driver = t.get("assigned_driver_name") or t.get("tracking_driver_name") or "nadie todavía"
+        lines = [
+            f"Viaje {t['id']}: estado {t['status']}; {t.get('origen') or '?'} → {t.get('destino') or '?'}.",
+            f"Chofer asignado: {driver}" + (f", patente {t['tracking_plate']}" if t.get("tracking_plate") else "") + ".",
+            f"Última actualización: {t['updated_at'].isoformat() if t.get('updated_at') else 'sin dato'}.",
+        ]
+        if events:
+            lines.append("Historial reciente:")
+            for e in events:
+                change = f" ({e['previous_status']} → {e['new_status']})" if e.get("new_status") else ""
+                lines.append(f"- {e['created_at'].isoformat() if e.get('created_at') else ''}: {e['event_type']}{change}, por {e['actor_role']} {e['actor'] or ''}".rstrip())
+        else:
+            lines.append("Sin eventos de auditoría registrados para este viaje.")
+        return "\n".join(lines)
+    except Exception as exc:  # noqa: BLE001
+        print(f">>> ADMIN LOOKUP trip detail error: {exc}", flush=True)
+        return "No pude leer el detalle del viaje."
+
+
+TOOL_SPECS.append({
+    "name": "detalle_viaje",
+    "description": "Detalle de un viaje por número: estado, chofer que lo aceptó o tiene asignado, y su historial de eventos (quién hizo qué y cuándo).",
+    "parameters": {
+        "type": "OBJECT",
+        "properties": {"viaje_id": {"type": "INTEGER", "description": "Número de viaje"}},
+        "required": ["viaje_id"],
+    },
+})
+
+_execute_with_detail = execute_tool
+
+
+def execute_tool(name: str, args: dict) -> str:  # noqa: F811
+    if name == "detalle_viaje":
+        return trip_detail(int(args.get("viaje_id")))
+    return _execute_with_detail(name, args)

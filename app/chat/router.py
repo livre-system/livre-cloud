@@ -1044,6 +1044,15 @@ TRIP_TOOL_SPECS = [
         },
     },
     {
+        "name": "cancelar_viaje",
+        "description": "Prepara la cancelación de un viaje abierto (buscando chofer, asignado o en curso). No lo cancela hasta que el operador responda 'confirmar'.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"viaje_id": {"type": "INTEGER", "description": "Número de viaje"}},
+            "required": ["viaje_id"],
+        },
+    },
+    {
         "name": "proponer_viaje",
         "description": "Prepara la creación de un viaje para que el operador lo confirme. No lo crea hasta que el operador responda que sí.",
         "parameters": {
@@ -1090,6 +1099,20 @@ def _trip_tool(name: str, args: dict, user_id: str, chat_id: str | None) -> str:
     if name == "cotizar_viaje":
         quote = _safe_quote(origin, destination)
         return f"Cotización de {origin} a {destination}: ARS {quote.get('fare')}. No se creó ningún viaje."
+    if name == "cancelar_viaje":
+        import time as _t
+        trip_id = int(args.get("viaje_id"))
+        with get_cursor() as cur:
+            cur.execute("SELECT id, status, origen, destino FROM livi_trips WHERE id = %s", (trip_id,))
+            row = cur.fetchone()
+        if not row:
+            return f"No existe el viaje {trip_id}."
+        if row["status"] in ("completed", "cancelled", "lost"):
+            return f"El viaje {trip_id} ya está en estado {row['status']}; no hace falta cancelarlo."
+        if chat_id:
+            _PENDING_TRIPS[chat_id] = {"kind": "cancel", "trip_id": trip_id, "user_id": str(user_id), "expires": _t.time() + 600}
+        return (f"Propuesta lista, todavía no cancelada: viaje {trip_id} ({row.get('origen') or '?'} → "
+                f"{row.get('destino') or '?'}, estado {row['status']}). Pedile al operador que responda 'confirmar' para cancelarlo.")
     if name == "proponer_viaje":
         passenger = str(args.get("pasajero", "")).strip() or "Pasajero"
         quote = _safe_quote(origin, destination)
@@ -1103,11 +1126,41 @@ def _trip_tool(name: str, args: dict, user_id: str, chat_id: str | None) -> str:
             "activity_type": "real",
         }
         if chat_id:
-            _PENDING_TRIPS[chat_id] = {"payload": payload, "user_id": str(user_id), "expires": time.time() + 600}
+            _PENDING_TRIPS[chat_id] = {"kind": "create", "payload": payload, "user_id": str(user_id), "expires": time.time() + 600}
         return (f"Propuesta lista, todavía no creada: viaje para {passenger} de {origin} a {destination} "
                 f"por ARS {payload['fare']}. Pedile al operador que responda 'confirmar' para crearlo "
                 f"(vence en 10 minutos).")
     return f"Herramienta desconocida: {name}"
+
+
+def _execute_cancel(trip_id: int, user_id: str) -> str:
+    import time as _t
+    try:
+        with get_cursor() as cur:
+            cur.execute(
+                """
+                UPDATE livi_trips
+                   SET status = 'cancelled', updated_at = now()
+                 WHERE id = %s AND status NOT IN ('completed', 'cancelled', 'lost')
+                 RETURNING id, status
+                """,
+                (trip_id,),
+            )
+            row = cur.fetchone()
+            if not row:
+                return f"No cancelé el viaje {trip_id}: ya no estaba abierto."
+            cur.execute(
+                """
+                INSERT INTO livre_trip_audit_events
+                    (trip_id, actor_user_id, actor_role, event_type, new_status, event_key, metadata)
+                VALUES (%s, %s, 'operator', 'operator_cancelled', 'cancelled', %s, '{"source":"livi"}'::jsonb)
+                ON CONFLICT (event_key) DO NOTHING
+                """,
+                (trip_id, str(user_id), f"operator_cancelled:{trip_id}:{int(_t.time())}"),
+            )
+        return f"Viaje {trip_id} cancelado."
+    except Exception as exc:  # noqa: BLE001
+        return f"No pude cancelar el viaje {trip_id}: {exc}"
 
 
 def _confirm_pending(query: str, user_id: str, chat_id: str | None) -> str | None:
@@ -1125,6 +1178,8 @@ def _confirm_pending(query: str, user_id: str, chat_id: str | None) -> str | Non
     if not _CONFIRM_RE.match(query or ""):
         return None
     _PENDING_TRIPS.pop(chat_id, None)
+    if pending.get("kind") == "cancel":
+        return _execute_cancel(pending["trip_id"], user_id)
     payload = pending["payload"]
     try:
         with get_cursor() as cur:
@@ -1145,7 +1200,7 @@ def _run_tool_chain(system_prompt: str, chat_messages: list[dict], user_id: str 
     specs = TOOL_SPECS + TRIP_TOOL_SPECS
 
     def execute(name: str, args: dict) -> str:
-        if name in ("cotizar_viaje", "proponer_viaje"):
+        if name in ("cotizar_viaje", "proponer_viaje", "cancelar_viaje"):
             return _trip_tool(name, args, user_id or "", chat_id)
         return execute_tool(name, args)
     from app.llm.tools_loop import run_openai_compatible
@@ -1205,7 +1260,7 @@ def _build_system_prompt(user_id: str, query: str = "", chat_id: str | None = No
         + (f"Contexto operativo relevante:\n{memory_text}\n\n" if memory_text else "")
         + f"Estilo:\n{style_context['sources']['style']}\n\n"
         + "Rol de LIVI dentro del dashboard:\n"
-        + "Herramientas: para choferes, vehículos, patentes, propietarios, comisiones o tarifa, consultá con buscar_chofer, buscar_vehiculo, buscar_propietario, resumen_comisiones_mes o ver_tarifa antes de responder; para dónde está un chofer usá ubicacion_chofer y para viajes en curso usá viajes_activos; para cotizar usá cotizar_viaje. Si una herramienta devuelve error, decí el error exacto y qué dato falta; nunca inventes etapas, funciones futuras ni limitaciones que no estén en las herramientas. Para la dirección exacta de un chofer usá ubicacion_chofer y decí la calle y el número si aparece. Para crear un viaje usá proponer_viaje y decí que queda pendiente de confirmación: nunca digas que fue creado hasta que el operador confirme. Si una búsqueda no encuentra nada, decilo y pedí el dato que falta. Nunca inventes nombres, patentes ni montos.\n\n"
+        + "Herramientas: para choferes, vehículos, patentes, propietarios, comisiones o tarifa, consultá con buscar_chofer, buscar_vehiculo, buscar_propietario, resumen_comisiones_mes o ver_tarifa antes de responder; para dónde está un chofer usá ubicacion_chofer y para viajes en curso usá viajes_activos; para cotizar usá cotizar_viaje; para saber quién aceptó o el historial de un viaje usá detalle_viaje; para cancelar un viaje usá cancelar_viaje y pedí 'confirmar'. Si una herramienta devuelve error, decí el error exacto y qué dato falta; nunca inventes etapas, funciones futuras ni limitaciones que no estén en las herramientas. Para la dirección exacta de un chofer usá ubicacion_chofer y decí la calle y el número si aparece. Para crear un viaje usá proponer_viaje y decí que queda pendiente de confirmación: nunca digas que fue creado hasta que el operador confirme. Si una búsqueda no encuentra nada, decilo y pedí el dato que falta. Nunca inventes nombres, patentes ni montos.\n\n"
         + "El usuario es un operador autenticado de Livre y este chat tiene acceso de solo lectura a los datos operativos incluidos arriba. "
         + "Cuando pregunte por números, viajes, estados, choferes, mensajes, comisiones o pagos, respondé usando esos datos concretos y aclarando el período o alcance disponible. "
         + "Nunca digas que no tenés acceso a la información interna si la respuesta está en 'Datos operativos actuales' o 'Contexto operativo relevante'. "
