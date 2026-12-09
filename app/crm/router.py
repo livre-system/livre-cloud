@@ -787,7 +787,11 @@ def _operational_snapshot(cur, viewer_user_id: str | None = None):
                active_trip.tracking_driver_name,
                active_trip.tracking_plate,
                active_trip.tracking_vehicle_model,
-               active_trip.tracking_vehicle_color
+               active_trip.tracking_vehicle_color,
+               EXISTS (
+                   SELECT 1 FROM livre_driver_device_sessions ds
+                    WHERE ds.user_id = a.user_id
+               ) AS has_app_session
         FROM livre_driver_accounts a
         JOIN livre_users u ON u.id = a.user_id
         LEFT JOIN LATERAL (
@@ -822,6 +826,10 @@ def _operational_snapshot(cur, viewer_user_id: str | None = None):
     )
     items = []
     for row in cur.fetchall():
+        # Operaciones sólo muestra choferes que usan la app (alguna vez iniciaron sesión
+        # en la app de conductor). Las cuentas cargadas sin app no entran en el tablero.
+        if not row["has_app_session"]:
+            continue
         busy = row["trip_status"] in {"assigned", "arriving", "in_progress"}
         operational_status = row["operational_status"]
         operational_label = {
