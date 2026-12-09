@@ -1075,6 +1075,28 @@ def _dummy_request():
                              "client": ("127.0.0.1", 0), "query_string": b""})
 
 
+BB_LAT = (-38.95, -38.55)
+BB_LON = (-62.45, -62.05)
+
+
+def _in_bahia_blanca(address: str) -> tuple[bool, str]:
+    from app.integrations.nominatim import geocode_address as _geo
+    try:
+        geo = _geo(address)
+        lat, lon = float(geo["latitude"]), float(geo["longitude"])
+    except Exception:  # noqa: BLE001
+        return False, address
+    inside = BB_LAT[0] <= lat <= BB_LAT[1] and BB_LON[0] <= lon <= BB_LON[1]
+    return inside, geo.get("formatted_address") or address
+
+
+def _normalize_address(text: str) -> str:
+    clean = (text or "").strip()
+    if "bahia blanca" not in clean.lower().replace("í", "i").replace("á", "a"):
+        clean = f"{clean}, Bahía Blanca"
+    return clean
+
+
 def _safe_quote(origin: str, destination: str) -> dict:
     from fastapi import HTTPException as _HTTPException
     from app.mobility.router import compute_trip_quote
@@ -1095,8 +1117,14 @@ def _safe_quote(origin: str, destination: str) -> dict:
 
 def _trip_tool(name: str, args: dict, user_id: str, chat_id: str | None) -> str:
     import time
-    origin = str(args.get("origen", "")).strip()
-    destination = str(args.get("destino", "")).strip()
+    origin = _normalize_address(str(args.get("origen", "")))
+    destination = _normalize_address(str(args.get("destino", "")))
+    if name in ("cotizar_viaje", "proponer_viaje"):
+        for label in (origin, destination):
+            inside, _ = _in_bahia_blanca(label)
+            if not inside:
+                return (f"'{label}' no quedó ubicada en Bahía Blanca. Pedile al operador que confirme la dirección "
+                        "y la localidad (por ejemplo 'Vieites 100, Bahía Blanca') antes de cotizar.")
     if name == "cotizar_viaje":
         quote = _safe_quote(origin, destination)
         opts = {o["service_type_id"]: o for o in quote.get("options", [])}
@@ -1128,10 +1156,16 @@ def _trip_tool(name: str, args: dict, user_id: str, chat_id: str | None) -> str:
         tipo = str(args.get("tipo", "") or "").strip().lower()
         wanted = {"premium": 1, "ahorro": 2, "libre ahorro": 2, "libre premium": 1}.get(tipo)
         if wanted is None or wanted not in opts:
-            prem = f"Livre Premium ARS {opts[1]['fare']}" if 1 in opts else "Premium no disponible"
-            ahor = f"Livre Ahorro ARS {opts[2]['fare']}" if 2 in opts else "Ahorro no disponible"
-            return (f"Falta elegir el servicio. Preguntá al operador: {prem} o {ahor}. "
-                    "Volvé a llamar a proponer_viaje con tipo 'premium' o 'ahorro' cuando responda.")
+            prem = f"Livre Premium (efectivo) ARS {opts[1]['fare']}" if 1 in opts else "Premium no disponible"
+            ahor = f"Livre Ahorro (Mercado Pago) ARS {opts[2]['fare']}" if 2 in opts else "Ahorro no disponible"
+            if chat_id:
+                import time as _t2
+                _PENDING_TRIPS[chat_id] = {"kind": "choose", "passenger": passenger, "origin": origin,
+                                           "destination": destination,
+                                           "options": {k: v for k, v in opts.items()},
+                                           "user_id": str(user_id), "expires": _t2.time() + 600}
+            return (f"Antes de crear el viaje, elegí el servicio: {prem} o {ahor}. "
+                    "Respondé 'premium' o 'ahorro'.")
         chosen = opts[wanted]
         payload = {
             "origin": origin,
@@ -1192,6 +1226,26 @@ def _confirm_pending(query: str, user_id: str, chat_id: str | None) -> str | Non
     if _CANCEL_RE.match(query or ""):
         _PENDING_TRIPS.pop(chat_id, None)
         return "Listo, descarté la propuesta. No se creó ningún viaje."
+    if pending.get("kind") == "choose":
+        pick = None
+        low = (query or "").strip().lower()
+        if re.search(r"\bpremium\b", low):
+            pick = 1
+        elif re.search(r"\bahorro\b", low):
+            pick = 2
+        if pick is None or pick not in pending["options"]:
+            return None
+        _PENDING_TRIPS.pop(chat_id, None)
+        chosen = pending["options"][pick]
+        payload = {
+            "origin": pending["origin"], "destination": pending["destination"],
+            "passenger": pending["passenger"], "whatsapp_user": pending["passenger"],
+            "fare": str(chosen["fare"]), "service_type_id": pick, "activity_type": "real",
+        }
+        _PENDING_TRIPS[chat_id] = {"kind": "create", "payload": payload, "user_id": str(user_id), "expires": time.time() + 600}
+        label = "Livre Premium" if pick == 1 else "Livre Ahorro"
+        return (f"Listo, propuesta: viaje para {payload['passenger']} de {payload['origin']} a {payload['destination']} "
+                f"por ARS {payload['fare']} ({label}). Respondé 'confirmar' para crearlo.")
     if not _CONFIRM_RE.match(query or ""):
         return None
     _PENDING_TRIPS.pop(chat_id, None)
