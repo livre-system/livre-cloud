@@ -20,6 +20,11 @@ _STOPWORDS = {
     "me", "te", "se", "lo", "al", "un", "a", "su", "sus", "mi", "tu",
 }
 
+def _ai(expr: str) -> str:
+    """Compara sin acentos ni mayúsculas: Pérez y perez son lo mismo."""
+    return f"translate(lower({expr}), 'áéíóúüñ', 'aeiouun')"
+
+
 _PLATE_RE = re.compile(r"\b([A-Za-z]{2,3})\s?-?\s?(\d{3})\s?-?\s?([A-Za-z]{0,2})\b")
 
 
@@ -64,8 +69,8 @@ def find_drivers(query: str) -> str:
     if not words:
         return ""
     try:
-        where = " AND ".join(["u.name ILIKE %s"] * len(words))
-        params = [f"%{w}%" for w in words]
+        where = " AND ".join([f"{_ai('u.name')} LIKE %s"] * len(words))
+        params = [f"%{w}%" for w in words]  # _words ya viene sin acentos
         with get_cursor() as cur:
             cur.execute(
                 f"""
@@ -141,7 +146,7 @@ def find_vehicles(query: str) -> str:
                 )
                 rows = cur.fetchall()
             if not rows and words:
-                where = " AND ".join(["(v.brand ILIKE %s OR v.model ILIKE %s OR v.plate ILIKE %s)"] * len(words))
+                where = " AND ".join([f"({_ai('v.brand')} LIKE %s OR {_ai('v.model')} LIKE %s OR v.plate ILIKE %s)"] * len(words))
                 params = [x for w in words for x in (f"%{w}%", f"%{w}%", f"%{w}%")]
                 cur.execute(
                     f"""
@@ -173,7 +178,7 @@ def find_owners(query: str) -> str:
     if not words:
         return ""
     try:
-        where = " AND ".join(["(o.first_name ILIKE %s OR o.last_name ILIKE %s)"] * len(words))
+        where = " AND ".join([f"({_ai('o.first_name')} LIKE %s OR {_ai('o.last_name')} LIKE %s)"] * len(words))
         params = [x for w in words for x in (f"%{w}%", f"%{w}%")]
         with get_cursor() as cur:
             cur.execute(
