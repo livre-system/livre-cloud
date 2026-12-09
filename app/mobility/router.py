@@ -665,6 +665,7 @@ def _driver_trip_or_404(cur, trip_id: int, user: dict, include_terminal: bool = 
         SELECT t.id, t.origen, t.destino, t.status, t.created_at, t.scheduled_at,
                t.tracking_driver_name, t.tracking_plate,
                t.tracking_vehicle_model, t.tracking_vehicle_color,
+               t.origen_latitude, t.origen_longitude, t.destino_latitude, t.destino_longitude,
                t.tracking_latitude, t.tracking_longitude,
                t.tracking_location_updated_at,
                COALESCE(t.service_type_id, NULL)::integer AS service_type_id,
@@ -743,6 +744,10 @@ def _driver_trip(trip) -> DriverTrip:
         latitude=trip["tracking_latitude"],
         longitude=trip["tracking_longitude"],
         location_updated_at=trip["tracking_location_updated_at"],
+        origin_latitude=trip.get("origen_latitude"),
+        origin_longitude=trip.get("origen_longitude"),
+        destination_latitude=trip.get("destino_latitude"),
+        destination_longitude=trip.get("destino_longitude"),
         service_type_id=trip["service_type_id"],
         service_type_name=trip["service_type_name"],
         fare=(

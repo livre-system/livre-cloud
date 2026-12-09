@@ -104,6 +104,10 @@ class PassengerTrackingTrip(PublicTrip):
 
 class DriverTrip(PublicTrip):
     """Viaje asignado al conductor autenticado."""
+    origin_latitude: float | None = None
+    origin_longitude: float | None = None
+    destination_latitude: float | None = None
+    destination_longitude: float | None = None
     service_type_id: int | None = None
     service_type_name: str | None = None
     fare: float | None = None
