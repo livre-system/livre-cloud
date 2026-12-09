@@ -1025,11 +1025,110 @@ def _get_operational_context(query: str = "") -> str:
         return ""
 
 
-def _run_tool_chain(system_prompt: str, chat_messages: list[dict]) -> str:
+_PENDING_TRIPS: dict[str, dict] = {}
+_CONFIRM_RE = re.compile(r"^\s*(s[ií]\b|confirm\w*|dale\b|hacelo|crealo|créalo)", re.I)
+_CANCEL_RE = re.compile(r"^\s*(no\b|cancel\w*|olvidalo|olvídalo)", re.I)
+
+TRIP_TOOL_SPECS = [
+    {
+        "name": "cotizar_viaje",
+        "description": "Cotiza un viaje entre dos direcciones de Bahía Blanca con la tarifa vigente. No crea ningún viaje.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "origen": {"type": "STRING", "description": "Dirección de origen"},
+                "destino": {"type": "STRING", "description": "Dirección de destino"},
+            },
+            "required": ["origen", "destino"],
+        },
+    },
+    {
+        "name": "proponer_viaje",
+        "description": "Prepara la creación de un viaje para que el operador lo confirme. No lo crea hasta que el operador responda que sí.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "origen": {"type": "STRING", "description": "Dirección de origen"},
+                "destino": {"type": "STRING", "description": "Dirección de destino"},
+                "pasajero": {"type": "STRING", "description": "Nombre del pasajero"},
+            },
+            "required": ["origen", "destino", "pasajero"],
+        },
+    },
+]
+
+
+def _dummy_request():
+    from starlette.requests import Request as StarletteRequest
+    return StarletteRequest({"type": "http", "method": "POST", "path": "/chat", "headers": [],
+                             "client": ("127.0.0.1", 0), "query_string": b""})
+
+
+def _trip_tool(name: str, args: dict, user_id: str, chat_id: str | None) -> str:
+    import time
+    origin = str(args.get("origen", "")).strip()
+    destination = str(args.get("destino", "")).strip()
+    if name == "cotizar_viaje":
+        quote = quote_trip(TripQuoteRequest(origin=origin, destination=destination), _dummy_request())
+        return f"Cotización de {origin} a {destination}: ARS {quote.get('fare')}. No se creó ningún viaje."
+    if name == "proponer_viaje":
+        passenger = str(args.get("pasajero", "")).strip() or "Pasajero"
+        quote = quote_trip(TripQuoteRequest(origin=origin, destination=destination), _dummy_request())
+        payload = {
+            "origin": origin,
+            "destination": destination,
+            "passenger": passenger,
+            "whatsapp_user": passenger if len(passenger) >= 2 else "dashboard",
+            "fare": str(quote.get("fare")),
+            "service_type_id": int(quote.get("service_type_id") or 1),
+            "activity_type": "real",
+        }
+        if chat_id:
+            _PENDING_TRIPS[chat_id] = {"payload": payload, "user_id": str(user_id), "expires": time.time() + 600}
+        return (f"Propuesta lista, todavía no creada: viaje para {passenger} de {origin} a {destination} "
+                f"por ARS {payload['fare']}. Pedile al operador que responda 'confirmar' para crearlo "
+                f"(vence en 10 minutos).")
+    return f"Herramienta desconocida: {name}"
+
+
+def _confirm_pending(query: str, user_id: str, chat_id: str | None) -> str | None:
+    """Crea o descarta el viaje propuesto cuando el operador responde en el mismo chat (texto o voz)."""
+    import time
+    if not chat_id or chat_id not in _PENDING_TRIPS:
+        return None
+    pending = _PENDING_TRIPS[chat_id]
+    if pending["expires"] < time.time() or pending["user_id"] != str(user_id):
+        _PENDING_TRIPS.pop(chat_id, None)
+        return None
+    if _CANCEL_RE.match(query or ""):
+        _PENDING_TRIPS.pop(chat_id, None)
+        return "Listo, descarté la propuesta. No se creó ningún viaje."
+    if not _CONFIRM_RE.match(query or ""):
+        return None
+    _PENDING_TRIPS.pop(chat_id, None)
+    payload = pending["payload"]
+    try:
+        with get_cursor() as cur:
+            trip = request_trip(TripRequest(**payload), _dummy_request(), cur, user=None)
+        trip_id = getattr(trip, "trip_id", None) or (trip.get("trip_id") if isinstance(trip, dict) else None)
+        return (f"Viaje creado (id {trip_id}) para {payload['passenger']}: "
+                f"{payload['origin']} → {payload['destination']} por ARS {payload['fare']}.")
+    except Exception as exc:  # noqa: BLE001
+        return f"No pude crear el viaje: {exc}"
+
+
+def _run_tool_chain(system_prompt: str, chat_messages: list[dict], user_id: str | None = None, chat_id: str | None = None) -> str:
     """Orden: OpenAI (pago, principal) -> Groq (gratis) -> Gemini (gratis, último recurso)."""
     import time
     from app.chat.admin_lookup import TOOL_SPECS, execute_tool
     from app.llm import call_log
+
+    specs = TOOL_SPECS + TRIP_TOOL_SPECS
+
+    def execute(name: str, args: dict) -> str:
+        if name in ("cotizar_viaje", "proponer_viaje"):
+            return _trip_tool(name, args, user_id or "", chat_id)
+        return execute_tool(name, args)
     from app.llm.tools_loop import run_openai_compatible
     from app.llm.gemini import generate_with_tools, _load_api_keys
 
@@ -1037,16 +1136,16 @@ def _run_tool_chain(system_prompt: str, chat_messages: list[dict]) -> str:
     if os.getenv("OPENAI_API_KEY"):
         chain.append(("openai", os.getenv("OPENAI_MODEL", "gpt-4.1-mini"), lambda m: run_openai_compatible(
             "https://api.openai.com/v1/chat/completions", os.getenv("OPENAI_API_KEY"), m,
-            system_prompt, chat_messages, TOOL_SPECS, execute_tool)))
+            system_prompt, chat_messages, specs, execute)))
     if os.getenv("GROQ_API_KEY"):
         chain.append(("groq", os.getenv("GROQ_TOOL_MODEL", "llama-3.3-70b-versatile"), lambda m: run_openai_compatible(
             "https://api.groq.com/openai/v1/chat/completions", os.getenv("GROQ_API_KEY"), m,
-            system_prompt, chat_messages, TOOL_SPECS, execute_tool)))
+            system_prompt, chat_messages, specs, execute)))
     gemini_keys = _load_api_keys()
     if gemini_keys:
         gmodel = os.getenv("LLM_MODEL", "gemini-3.1-flash-lite")
         chain.append(("gemini", gmodel, lambda m: (generate_with_tools(
-            system_prompt, chat_messages, TOOL_SPECS, execute_tool, model=m, keys=gemini_keys), [])))
+            system_prompt, chat_messages, specs, execute, model=m, keys=gemini_keys), [])))
 
     print(f">>> [LLM] cadena={[name for name, _, _ in chain] or 'VACIA'}", flush=True)
     last_error = None
@@ -1087,7 +1186,7 @@ def _build_system_prompt(user_id: str, query: str = "", chat_id: str | None = No
         + (f"Contexto operativo relevante:\n{memory_text}\n\n" if memory_text else "")
         + f"Estilo:\n{style_context['sources']['style']}\n\n"
         + "Rol de LIVI dentro del dashboard:\n"
-        + "Herramientas: para choferes, vehículos, patentes, propietarios, comisiones o tarifa, consultá con buscar_chofer, buscar_vehiculo, buscar_propietario, resumen_comisiones_mes o ver_tarifa antes de responder; para dónde está un chofer usá ubicacion_chofer y para viajes en curso usá viajes_activos. Si una búsqueda no encuentra nada, decilo y pedí el dato que falta. Nunca inventes nombres, patentes ni montos.\n\n"
+        + "Herramientas: para choferes, vehículos, patentes, propietarios, comisiones o tarifa, consultá con buscar_chofer, buscar_vehiculo, buscar_propietario, resumen_comisiones_mes o ver_tarifa antes de responder; para dónde está un chofer usá ubicacion_chofer y para viajes en curso usá viajes_activos; para cotizar usá cotizar_viaje. Para crear un viaje usá proponer_viaje y decí que queda pendiente de confirmación: nunca digas que fue creado hasta que el operador confirme. Si una búsqueda no encuentra nada, decilo y pedí el dato que falta. Nunca inventes nombres, patentes ni montos.\n\n"
         + "El usuario es un operador autenticado de Livre y este chat tiene acceso de solo lectura a los datos operativos incluidos arriba. "
         + "Cuando pregunte por números, viajes, estados, choferes, mensajes, comisiones o pagos, respondé usando esos datos concretos y aclarando el período o alcance disponible. "
         + "Nunca digas que no tenés acceso a la información interna si la respuesta está en 'Datos operativos actuales' o 'Contexto operativo relevante'. "
@@ -1300,10 +1399,12 @@ def chat(body: ChatRequest, user: dict = Depends(require_auth)):
         # Resolver consultas verificables antes de guardar/meter contexto en el LLM.
         last_user_msg = body.messages[-1] if body.messages else None
         query = last_user_msg.content if last_user_msg else ""
+        pending_reply = _confirm_pending(query, user["id"], chat_id)
         if _is_yesterday_query(query) and not re.search(r"\b(conductor|conductores|chofer|choferes|vehículo|vehiculo|pasajero|cliente|viaje|viajes|tarifa|precio|whatsapp)\b", str(query or '').casefold()):
             early_direct = _yesterday_summary_reply(query)
         else:
             early_direct = _first_company_trip_reply() if _is_first_company_trip_query(query) else _direct_operational_reply(query, chat_id=chat_id)
+        early_direct = pending_reply or early_direct
         if early_direct:
             repo.save_message(chat_id, "user", query)
             save_message_to_memory(user["id"], "user", query, chat_id)
@@ -1336,7 +1437,7 @@ def chat(body: ChatRequest, user: dict = Depends(require_auth)):
         else:
             llm = get_llm_provider(body.provider)
             try:
-                reply = _run_tool_chain(_build_system_prompt(user["id"], query, chat_id, with_lookup=False), chat_messages)
+                reply = _run_tool_chain(_build_system_prompt(user["id"], query, chat_id, with_lookup=False), chat_messages, user["id"], chat_id)
             except RuntimeError:
                 # Sin herramientas disponibles: respaldo con el contexto precalculado.
                 try:
@@ -1377,10 +1478,12 @@ def chat_stream(body: ChatRequest, user: dict = Depends(require_auth)):
         # Resolver consultas verificables antes de guardar/meter contexto en el LLM.
         last_user_msg = body.messages[-1] if body.messages else None
         query = last_user_msg.content if last_user_msg else ""
+        pending_reply = _confirm_pending(query, user["id"], chat_id)
         if _is_yesterday_query(query) and not re.search(r"\b(conductor|conductores|chofer|choferes|vehículo|vehiculo|pasajero|cliente|viaje|viajes|tarifa|precio|whatsapp)\b", str(query or '').casefold()):
             early_direct = _yesterday_summary_reply(query)
         else:
             early_direct = _first_company_trip_reply() if _is_first_company_trip_query(query) else _direct_operational_reply(query, chat_id=chat_id)
+        early_direct = pending_reply or early_direct
         if early_direct:
             def direct_stream():
                 repo.save_message(chat_id, "user", query)
@@ -1423,7 +1526,7 @@ def chat_stream(body: ChatRequest, user: dict = Depends(require_auth)):
                 else:
                     try:
                         # Herramientas de solo lectura primero (mismo camino que la voz).
-                        tool_reply = _run_tool_chain(_build_system_prompt(user["id"], query, chat_id, with_lookup=False), chat_messages)
+                        tool_reply = _run_tool_chain(_build_system_prompt(user["id"], query, chat_id, with_lookup=False), chat_messages, user["id"], chat_id)
                         full_reply.append(tool_reply)
                         yield f"data: {tool_reply.replace(chr(10), chr(92) + 'n')}\n\n"
                     except RuntimeError:
