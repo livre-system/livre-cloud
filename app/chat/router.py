@@ -1021,22 +1021,40 @@ def _get_operational_context(query: str = "") -> str:
         return ""
 
 
-def _supports_tools(llm) -> bool:
-    from app.llm.gemini import GeminiProvider
-    return isinstance(llm, GeminiProvider)
-
-
-def _generate_with_tools(llm, system_prompt: str, chat_messages: list[dict]) -> str:
-    from app.llm.gemini import generate_with_tools
+def _run_tool_chain(system_prompt: str, chat_messages: list[dict]) -> str:
+    """Orden: OpenAI (pago, principal) -> Groq (gratis) -> Gemini (gratis, último recurso)."""
+    import time
     from app.chat.admin_lookup import TOOL_SPECS, execute_tool
-    return generate_with_tools(
-        system_prompt,
-        chat_messages,
-        TOOL_SPECS,
-        execute_tool,
-        model=llm.model,
-        keys=llm.keys,
-    )
+    from app.llm import call_log
+    from app.llm.tools_loop import run_openai_compatible
+    from app.llm.gemini import generate_with_tools, _load_api_keys
+
+    chain = []
+    if os.getenv("OPENAI_API_KEY"):
+        chain.append(("openai", os.getenv("OPENAI_MODEL", "gpt-4.1-mini"), lambda m: run_openai_compatible(
+            "https://api.openai.com/v1/chat/completions", os.getenv("OPENAI_API_KEY"), m,
+            system_prompt, chat_messages, TOOL_SPECS, execute_tool)))
+    if os.getenv("GROQ_API_KEY"):
+        chain.append(("groq", os.getenv("GROQ_TOOL_MODEL", "llama-3.3-70b-versatile"), lambda m: run_openai_compatible(
+            "https://api.groq.com/openai/v1/chat/completions", os.getenv("GROQ_API_KEY"), m,
+            system_prompt, chat_messages, TOOL_SPECS, execute_tool)))
+    gemini_keys = _load_api_keys()
+    if gemini_keys:
+        gmodel = os.getenv("LLM_MODEL", "gemini-3.1-flash-lite")
+        chain.append(("gemini", gmodel, lambda m: (generate_with_tools(
+            system_prompt, chat_messages, TOOL_SPECS, execute_tool, model=m, keys=gemini_keys), [])))
+
+    last_error = None
+    for name, model, run in chain:
+        started = time.time()
+        try:
+            reply, used = run(model)
+            call_log.record(name, model, used, int((time.time() - started) * 1000), True)
+            return reply
+        except Exception as exc:  # noqa: BLE001
+            last_error = exc
+            call_log.record(name, model, [], int((time.time() - started) * 1000), False, str(exc))
+    raise RuntimeError(f"Ningún proveedor respondió: {last_error}")
 
 
 def _build_system_prompt(user_id: str, query: str = "", chat_id: str | None = None, with_lookup: bool = True) -> str:
@@ -1195,6 +1213,21 @@ def delete_chat(chat_id: str, user: dict = Depends(require_auth)):
 
 # ── Chat (enviar mensaje) ─────────────────────────────────────────────────────
 
+@router.get("/llm-status")
+def livi_llm_status(limit: int = 20, user: dict = Depends(require_auth)):
+    """Qué proveedores están configurados y qué modelo respondió las últimas consultas. Sin secretos."""
+    from app.llm import call_log
+    from app.llm.gemini import _load_api_keys
+    return {
+        "chain": [
+            {"provider": "openai", "configured": bool(os.getenv("OPENAI_API_KEY")), "model": os.getenv("OPENAI_MODEL", "gpt-4.1-mini")},
+            {"provider": "groq", "configured": bool(os.getenv("GROQ_API_KEY")), "model": os.getenv("GROQ_TOOL_MODEL", "llama-3.3-70b-versatile")},
+            {"provider": "gemini", "configured": bool(_load_api_keys()), "model": os.getenv("LLM_MODEL", "gemini-3.1-flash-lite")},
+        ],
+        "recent_calls": call_log.recent(max(1, min(limit, 50))),
+    }
+
+
 @router.get("/voice-diagnostics")
 def livi_voice_diagnostics(limit: int = 5, user: dict = Depends(require_auth)):
     """Últimas llamadas del agente del dashboard con su motivo de fin. Solo lectura."""
@@ -1295,19 +1328,20 @@ def chat(body: ChatRequest, user: dict = Depends(require_auth)):
         else:
             llm = get_llm_provider(body.provider)
             try:
-                if _supports_tools(llm):
-                    reply = _generate_with_tools(llm, _build_system_prompt(user["id"], query, chat_id, with_lookup=False), chat_messages)
-                else:
+                reply = _run_tool_chain(_build_system_prompt(user["id"], query, chat_id, with_lookup=False), chat_messages)
+            except RuntimeError:
+                # Sin herramientas disponibles: respaldo con el contexto precalculado.
+                try:
                     reply = llm.generate(messages)
-            except RuntimeError as e:
-                if _is_quota_error(e):
-                    fallback = _get_fallback_provider(llm.__class__.__name__.lower().replace("provider", ""))
-                    if fallback:
-                        reply = fallback.generate(messages)
+                except RuntimeError as e:
+                    if _is_quota_error(e):
+                        fallback = _get_fallback_provider(llm.__class__.__name__.lower().replace("provider", ""))
+                        if fallback:
+                            reply = fallback.generate(messages)
+                        else:
+                            raise
                     else:
                         raise
-                else:
-                    raise
 
         # Guardar respuesta del asistente
         repo.save_message(chat_id, "assistant", reply)
