@@ -643,7 +643,12 @@ def operations_summary() -> str:
                 COUNT(*) FILTER (WHERE active AND location_updated_at >= now() - interval '2 minutes') AS on_map
               FROM livre_driver_accounts""")
             d = cur.fetchone()
-        return (f"Últimas 24 h: {t['t24']} viajes ({t['c24']} finalizados, {t['x24']} cancelados). "
+            wa, crm = _source_clause()
+            cur.execute(f"""SELECT COUNT(*) FILTER (WHERE {wa}) AS wa24, COUNT(*) FILTER (WHERE {crm}) AS crm24
+                              FROM livi_trips t WHERE t.created_at >= now() - interval '24 hours'""")
+            ch = cur.fetchone()
+        return (f"Canales últimas 24 h: WhatsApp {ch['wa24']}, CRM/web {ch['crm24']}. "
+                f"Últimas 24 h: {t['t24']} viajes ({t['c24']} finalizados, {t['x24']} cancelados). "
                 f"Últimos 15 días: {t['t15']} viajes, {t['c15']} finalizados, facturado ARS {t['f15']}. "
                 f"Ahora: {t['open_unassigned']} para asignar, {t['running']} en curso, {t['scheduled']} programados, {t['conflict']} en conflicto. "
                 f"Choferes: {d['active']} activos, {d['available']} disponibles, {d['on_map']} visibles en el mapa.")
@@ -725,3 +730,78 @@ def execute_tool(name: str, args: dict) -> str:  # noqa: F811
     if name == "listar":
         return list_entities(str(args.get("tipo", "")), str(args.get("texto", "") or ""))
     return _execute_with_lists(name, args)
+
+
+def _source_clause() -> tuple[str, str]:
+    """Mismo criterio que el dashboard: 'whatsapp' vs 'web' (CRM); sin dato, según el número de WhatsApp."""
+    wa = "(t.source = 'whatsapp' OR (t.source IS NULL AND t.whatsapp_user IS NOT NULL))"
+    crm = "(t.source = 'web' OR (t.source IS NULL AND t.whatsapp_user IS NULL))"
+    return wa, crm
+
+
+def diagnostico_empresa(dias: int = 15) -> str:
+    dias = max(1, min(int(dias or 15), 90))
+    wa, crm = _source_clause()
+    try:
+        with get_cursor() as cur:
+            cur.execute(
+                f"""SELECT
+                      COUNT(*) AS total,
+                      COUNT(*) FILTER (WHERE {wa}) AS whatsapp,
+                      COUNT(*) FILTER (WHERE {crm}) AS crm,
+                      COUNT(*) FILTER (WHERE t.status = 'completed') AS done,
+                      COUNT(*) FILTER (WHERE t.status = 'cancelled') AS cancelled,
+                      COUNT(*) FILTER (WHERE t.status = 'lost') AS lost,
+                      COUNT(*) FILTER (WHERE t.status IN ('searching','pending')) AS unassigned,
+                      COALESCE(SUM(t.final_fare) FILTER (WHERE t.status = 'completed'), 0) AS revenue,
+                      COUNT(*) FILTER (WHERE t.status = 'completed' AND {wa}) AS done_wa,
+                      COUNT(*) FILTER (WHERE t.status = 'completed' AND {crm}) AS done_crm
+                    FROM livi_trips t
+                   WHERE t.created_at >= now() - (%s || ' days')::interval
+                     AND COALESCE(t.activity_type, 'real') <> 'test'""",
+                (str(dias),),
+            )
+            r = cur.fetchone()
+            cur.execute(
+                """SELECT COUNT(*) AS n FROM livre_driver_accounts WHERE active
+                   AND operational_status = 'available'"""
+            )
+            available = cur.fetchone()["n"]
+            cur.execute(
+                """SELECT u.name, COUNT(*) AS n FROM livi_trips t JOIN livre_users u ON u.id = t.assigned_driver_user_id
+                    WHERE t.status = 'completed' AND t.created_at >= now() - (%s || ' days')::interval
+                    GROUP BY u.name ORDER BY n DESC LIMIT 3""",
+                (str(dias),),
+            )
+            top = cur.fetchall()
+        total = r["total"] or 0
+        if not total:
+            return f"Últimos {dias} días: no hay viajes registrados."
+        pct = lambda a, b: f"{round(100 * a / b)}%" if b else "sin datos"  # noqa: E731
+        lines = [
+            f"Últimos {dias} días: {total} viajes reales. Finalizados {r['done']} ({pct(r['done'], total)}), "
+            f"cancelados {r['cancelled']} ({pct(r['cancelled'], total)}), perdidos {r['lost']}, sin asignar {r['unassigned']}.",
+            f"Por canal: WhatsApp {r['whatsapp']} pedidos ({r['done_wa']} finalizados); CRM/web {r['crm']} pedidos ({r['done_crm']} finalizados).",
+            f"Facturado en viajes finalizados: ARS {r['revenue']}. Choferes disponibles ahora: {available}.",
+        ]
+        if top:
+            lines.append("Choferes con más viajes finalizados: " + ", ".join(f"{t['name']} ({t['n']})" for t in top) + ".")
+        return "\n".join(lines)
+    except Exception as exc:  # noqa: BLE001
+        print(f">>> ADMIN LOOKUP diagnostic error: {exc}", flush=True)
+        return "No pude armar el diagnóstico de la empresa."
+
+
+TOOL_SPECS.append({
+    "name": "diagnostico_empresa",
+    "description": "Diagnóstico de la empresa en un período: viajes totales, finalizados y cancelados (con porcentajes), pedidos por WhatsApp vs CRM/web, facturación y choferes con más viajes.",
+    "parameters": {"type": "OBJECT", "properties": {"dias": {"type": "INTEGER", "description": "Días hacia atrás (por defecto 15)"}}},
+})
+
+_execute_with_diag = execute_tool
+
+
+def execute_tool(name: str, args: dict) -> str:  # noqa: F811
+    if name == "diagnostico_empresa":
+        return diagnostico_empresa(int(args.get("dias") or 15))
+    return _execute_with_diag(name, args)
