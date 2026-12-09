@@ -1170,6 +1170,43 @@ def delete_chat(chat_id: str, user: dict = Depends(require_auth)):
 
 # ── Chat (enviar mensaje) ─────────────────────────────────────────────────────
 
+@router.get("/voice-diagnostics")
+def livi_voice_diagnostics(limit: int = 5, user: dict = Depends(require_auth)):
+    """Últimas llamadas del agente del dashboard con su motivo de fin. Solo lectura."""
+    read_key = os.getenv("ELEVENLABS_READ_KEY")
+    agent_id = os.getenv("ELEVENLABS_DASHBOARD_AGENT_ID")
+    if not read_key or not agent_id:
+        raise HTTPException(status_code=503, detail="Falta ELEVENLABS_READ_KEY o ELEVENLABS_DASHBOARD_AGENT_ID")
+    headers = {"xi-api-key": read_key}
+    try:
+        with httpx.Client(timeout=15) as client:
+            listing = client.get(
+                "https://api.elevenlabs.io/v1/convai/conversations",
+                headers=headers,
+                params={"agent_id": agent_id, "page_size": max(1, min(limit, 10))},
+            )
+            if listing.status_code >= 400:
+                raise HTTPException(status_code=502, detail=f"ElevenLabs respondió {listing.status_code} al listar")
+            items = listing.json().get("conversations", [])
+            details = []
+            for item in items:
+                conv_id = item.get("conversation_id")
+                detail = client.get(f"https://api.elevenlabs.io/v1/convai/conversations/{conv_id}", headers=headers)
+                body = detail.json() if detail.status_code < 400 else {"error": detail.status_code}
+                body.pop("transcript", None)
+                details.append({
+                    "conversation_id": conv_id,
+                    "status": body.get("status") or item.get("status"),
+                    "call_successful": body.get("analysis", {}).get("call_successful") if isinstance(body.get("analysis"), dict) else None,
+                    "duration_secs": item.get("call_duration_secs"),
+                    "metadata": body.get("metadata"),
+                    "has_error": bool(body.get("error")),
+                })
+    except httpx.RequestError as exc:
+        raise HTTPException(status_code=502, detail="No se pudo conectar con ElevenLabs") from exc
+    return {"agent_id": agent_id, "conversations": details}
+
+
 class LiviVoiceQuery(BaseModel):
     question: str = Field(min_length=1, max_length=1000)
     chat_id: str | None = None
