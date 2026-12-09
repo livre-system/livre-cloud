@@ -1080,7 +1080,26 @@ def driver_trips(cur=Depends(get_cursor_dep), user: dict = Depends(require_drive
         """,
         (user["id"], str(scheduled_lead_minutes), str(timeout_minutes), user["id"], user["id"], user["id"]),
     )
-    return [_driver_trip(row) for row in cur.fetchall()]
+    rows = [dict(row) for row in cur.fetchall()]
+    # Viajes viejos sin coordenadas: se geocodifican una vez y se guardan.
+    for row in rows:
+        if row.get("origen_latitude") is not None and row.get("destino_latitude") is not None:
+            continue
+        try:
+            if row.get("origen_latitude") is None:
+                o = geocode_address(row["origen"])
+                row["origen_latitude"], row["origen_longitude"] = o["latitude"], o["longitude"]
+            if row.get("destino_latitude") is None:
+                d = geocode_address(row["destino"])
+                row["destino_latitude"], row["destino_longitude"] = d["latitude"], d["longitude"]
+            cur.execute(
+                """UPDATE livi_trips SET origen_latitude = %s, origen_longitude = %s,
+                       destino_latitude = %s, destino_longitude = %s WHERE id = %s""",
+                (row["origen_latitude"], row["origen_longitude"], row["destino_latitude"], row["destino_longitude"], row["id"]),
+            )
+        except Exception:
+            continue
+    return [_driver_trip(row) for row in rows]
 
 
 @router.get("/driver/trips/{trip_id}/route")
