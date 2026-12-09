@@ -35,7 +35,7 @@ router = APIRouter(prefix="/chat", tags=["chat"])
 async def dashboard_voice_token(user: dict = Depends(require_auth)):
     """Return a short-lived ElevenLabs ConvAI URL for the dashboard operator."""
     api_key = os.getenv("ELEVENLABS_API_KEY")
-    agent_id = os.getenv("ELEVENLABS_DRIVER_AGENT_ID", os.getenv("ELEVENLABS_AGENT_ID"))
+    agent_id = os.getenv("ELEVENLABS_DASHBOARD_AGENT_ID") or os.getenv("ELEVENLABS_DRIVER_AGENT_ID", os.getenv("ELEVENLABS_AGENT_ID"))
     if not api_key or not agent_id:
         raise HTTPException(status_code=503, detail="Servicio de voz no configurado")
     try:
