@@ -562,3 +562,166 @@ def execute_tool(name: str, args: dict) -> str:  # noqa: F811
     if name == "detalle_viaje":
         return trip_detail(int(args.get("viaje_id")))
     return _execute_with_detail(name, args)
+
+
+# ── Gestión de viajes, operaciones y listados (solo lectura) ──
+
+_STATE_MAP = {
+    "asignar": ("searching", "pending"), "para asignar": ("searching", "pending"), "buscando": ("searching", "pending"),
+    "en curso": ("assigned", "arriving", "in_progress"), "curso": ("assigned", "arriving", "in_progress"),
+    "programados": ("scheduled",), "programado": ("scheduled",),
+    "conflicto": ("conflict",), "en conflicto": ("conflict",),
+    "perdidos": ("lost",), "perdido": ("lost",),
+    "cancelados": ("cancelled",), "cancelado": ("cancelled",),
+    "finalizados": ("completed",), "finalizado": ("completed",), "completados": ("completed",),
+}
+_STATE_LABEL = {"searching": "para asignar", "pending": "para asignar", "assigned": "asignado", "arriving": "yendo a buscar",
+                "in_progress": "en curso", "scheduled": "programado", "conflict": "en conflicto", "lost": "perdido",
+                "cancelled": "cancelado", "completed": "finalizado"}
+
+
+def list_trips(estado: str = "", desde: str = "", hasta: str = "", limite: int = 15) -> str:
+    estado = _norm(estado or "").strip()
+    statuses = _STATE_MAP.get(estado)
+    where, params = ["1=1"], []
+    if statuses:
+        where.append("t.status = ANY(%s)")
+        params.append(list(statuses))
+    if desde:
+        where.append("t.created_at >= %s::date")
+        params.append(desde)
+    if hasta:
+        where.append("t.created_at < (%s::date + interval '1 day')")
+        params.append(hasta)
+    if not desde and not hasta:
+        where.append("t.created_at >= now() - interval '15 days'")
+    try:
+        with get_cursor() as cur:
+            cur.execute(f"SELECT t.status, COUNT(*) AS n FROM livi_trips t WHERE {' AND '.join(where)} GROUP BY t.status", params)
+            counts = cur.fetchall()
+            cur.execute(
+                f"""SELECT t.id, t.status, t.origen, t.destino, t.created_at, t.scheduled_at, t.final_fare,
+                           t.service_type_name, COALESCE(u.name, t.tracking_driver_name) AS driver
+                      FROM livi_trips t LEFT JOIN livre_users u ON u.id = t.assigned_driver_user_id
+                     WHERE {' AND '.join(where)} ORDER BY t.created_at DESC LIMIT %s""",
+                params + [max(1, min(int(limite or 15), 40))],
+            )
+            rows = cur.fetchall()
+        period = f"del {desde or 'inicio'} al {hasta or 'hoy'}" if (desde or hasta) else "últimos 15 días"
+        total = sum(c["n"] for c in counts)
+        summary = ", ".join(f"{_STATE_LABEL.get(c['status'], c['status'])}: {c['n']}" for c in counts) or "ninguno"
+        lines = [f"Viajes ({period}{', estado ' + estado if statuses else ''}): {total}. Por estado: {summary}."]
+        for r in rows:
+            when = r["created_at"].strftime("%d/%m %H:%M") if r.get("created_at") else ""
+            lines.append(f"- #{r['id']} {when} {_STATE_LABEL.get(r['status'], r['status'])}: {r.get('origen') or '?'} → {r.get('destino') or '?'}"
+                         f"; {r.get('service_type_name') or ''} ARS {r.get('final_fare') or '-'}; chofer {r.get('driver') or 'sin asignar'}")
+        return "\n".join(lines)
+    except Exception as exc:  # noqa: BLE001
+        print(f">>> ADMIN LOOKUP list trips error: {exc}", flush=True)
+        return "No pude leer los viajes."
+
+
+def operations_summary() -> str:
+    try:
+        with get_cursor() as cur:
+            cur.execute("""SELECT
+                COUNT(*) FILTER (WHERE created_at >= now() - interval '24 hours') AS t24,
+                COUNT(*) FILTER (WHERE created_at >= now() - interval '24 hours' AND status = 'completed') AS c24,
+                COUNT(*) FILTER (WHERE created_at >= now() - interval '24 hours' AND status = 'cancelled') AS x24,
+                COUNT(*) FILTER (WHERE created_at >= now() - interval '15 days') AS t15,
+                COUNT(*) FILTER (WHERE created_at >= now() - interval '15 days' AND status = 'completed') AS c15,
+                COALESCE(SUM(final_fare) FILTER (WHERE created_at >= now() - interval '15 days' AND status = 'completed'), 0) AS f15,
+                COUNT(*) FILTER (WHERE status IN ('searching','pending')) AS open_unassigned,
+                COUNT(*) FILTER (WHERE status IN ('assigned','arriving','in_progress')) AS running,
+                COUNT(*) FILTER (WHERE status = 'scheduled') AS scheduled,
+                COUNT(*) FILTER (WHERE status = 'conflict') AS conflict
+              FROM livi_trips""")
+            t = cur.fetchone()
+            cur.execute("""SELECT
+                COUNT(*) FILTER (WHERE active) AS active,
+                COUNT(*) FILTER (WHERE active AND operational_status = 'available') AS available,
+                COUNT(*) FILTER (WHERE active AND location_updated_at >= now() - interval '2 minutes') AS on_map
+              FROM livre_driver_accounts""")
+            d = cur.fetchone()
+        return (f"Últimas 24 h: {t['t24']} viajes ({t['c24']} finalizados, {t['x24']} cancelados). "
+                f"Últimos 15 días: {t['t15']} viajes, {t['c15']} finalizados, facturado ARS {t['f15']}. "
+                f"Ahora: {t['open_unassigned']} para asignar, {t['running']} en curso, {t['scheduled']} programados, {t['conflict']} en conflicto. "
+                f"Choferes: {d['active']} activos, {d['available']} disponibles, {d['on_map']} visibles en el mapa.")
+    except Exception as exc:  # noqa: BLE001
+        print(f">>> ADMIN LOOKUP ops error: {exc}", flush=True)
+        return "No pude leer el resumen operativo."
+
+
+def list_entities(tipo: str, texto: str = "") -> str:
+    tipo = _norm(tipo or "")
+    words = _words(texto)
+    try:
+        with get_cursor() as cur:
+            if tipo.startswith("chofer"):
+                cur.execute("""SELECT u.name, a.active, a.operational_status FROM livre_driver_accounts a
+                               JOIN livre_users u ON u.id = a.user_id ORDER BY u.name LIMIT 60""")
+                rows = cur.fetchall()
+                return f"Choferes ({len(rows)}): " + "; ".join(f"{r['name']} ({'activo' if r['active'] else 'inactivo'}, {r['operational_status'] or 'sin estado'})" for r in rows)
+            if tipo.startswith("vehic"):
+                cur.execute("""SELECT v.plate, v.brand, v.model, v.year, o.first_name, o.last_name FROM livre_crm_vehicles v
+                               LEFT JOIN livre_crm_vehicle_owners o ON o.id = v.owner_id ORDER BY v.plate LIMIT 60""")
+                rows = cur.fetchall()
+                return f"Vehículos ({len(rows)}): " + "; ".join(f"{r['plate']} {r['brand']} {r['model']} {r['year']}" + (f" de {r['first_name']} {r['last_name']}" if r.get('first_name') else "") for r in rows)
+            if tipo.startswith("propiet") or tipo.startswith("duen"):
+                cur.execute("""SELECT o.first_name, o.last_name, o.phone, COUNT(v.id) AS n FROM livre_crm_vehicle_owners o
+                               LEFT JOIN livre_crm_vehicles v ON v.owner_id = o.id GROUP BY o.id ORDER BY o.last_name LIMIT 60""")
+                rows = cur.fetchall()
+                return f"Propietarios ({len(rows)}): " + "; ".join(f"{r['first_name']} {r['last_name']} ({r['n']} vehículos)" for r in rows)
+            if tipo.startswith("pasaj") or tipo.startswith("client"):
+                if words:
+                    where = " AND ".join([f"({_ai('first_name')} LIKE %s OR {_ai('last_name')} LIKE %s OR phone LIKE %s)"] * len(words))
+                    cur.execute(f"SELECT id, first_name, last_name, phone, email FROM livre_crm_passengers WHERE {where} ORDER BY id DESC LIMIT 20",
+                                [x for w in words for x in (f"%{w}%", f"%{w}%", f"%{w}%")])
+                else:
+                    cur.execute("SELECT id, first_name, last_name, phone, email FROM livre_crm_passengers ORDER BY id DESC LIMIT 20")
+                rows = cur.fetchall()
+                cur.execute("SELECT COUNT(*) AS n FROM livre_crm_passengers")
+                total = cur.fetchone()["n"]
+                return f"Pasajeros/clientes (total {total}, mostrando {len(rows)}): " + "; ".join(f"{r['first_name']} {r['last_name']} tel {r['phone']}" for r in rows)
+            if tipo.startswith("comis"):
+                cur.execute("""SELECT id, trip_id, vehicle, owner, total, commission, commission_percent, settled_at, created_at
+                               FROM livre_crm_commissions ORDER BY created_at DESC LIMIT 25""")
+                rows = cur.fetchall()
+                return "Comisiones recientes: " + ("; ".join(
+                    f"viaje {r['trip_id']} {r['vehicle'] or ''} ({r['owner'] or 'sin propietario'}): total {r['total']}, comisión {r['commission']} ({r['commission_percent']}%), {'liquidada' if r['settled_at'] else 'pendiente'}"
+                    for r in rows) or "sin registros")
+        return "Tipo no reconocido. Usá: choferes, vehiculos, propietarios, pasajeros o comisiones."
+    except Exception as exc:  # noqa: BLE001
+        print(f">>> ADMIN LOOKUP list entities error: {exc}", flush=True)
+        return "No pude leer ese listado."
+
+
+TOOL_SPECS += [
+    {"name": "gestion_viajes",
+     "description": "Sección Gestión de viajes: cuenta y lista viajes por estado (para asignar, en curso, programados, en conflicto, perdidos, cancelados, finalizados) y rango de fechas. Sin fechas usa los últimos 15 días.",
+     "parameters": {"type": "OBJECT", "properties": {
+         "estado": {"type": "STRING", "description": "para asignar, en curso, programados, en conflicto, perdidos, cancelados, finalizados (vacío = todos)"},
+         "desde": {"type": "STRING", "description": "Fecha AAAA-MM-DD (opcional)"},
+         "hasta": {"type": "STRING", "description": "Fecha AAAA-MM-DD (opcional)"},
+         "limite": {"type": "INTEGER", "description": "Cantidad máxima a listar (opcional)"}}}},
+    {"name": "resumen_operaciones",
+     "description": "Sección Operaciones: viajes de las últimas 24 h y 15 días, facturación, viajes abiertos por estado y choferes activos, disponibles y visibles en el mapa.",
+     "parameters": {"type": "OBJECT", "properties": {}}},
+    {"name": "listar",
+     "description": "Listados de las secciones Choferes, Vehículos, Propietarios, Pasajeros/Clientes y Comisiones de agencia.",
+     "parameters": {"type": "OBJECT", "properties": {
+         "tipo": {"type": "STRING", "description": "choferes, vehiculos, propietarios, pasajeros o comisiones"},
+         "texto": {"type": "STRING", "description": "Filtro opcional (nombre, teléfono)"}}, "required": ["tipo"]}},
+]
+
+_execute_with_lists = execute_tool
+
+
+def execute_tool(name: str, args: dict) -> str:  # noqa: F811
+    if name == "gestion_viajes":
+        return list_trips(str(args.get("estado", "") or ""), str(args.get("desde", "") or ""), str(args.get("hasta", "") or ""), args.get("limite") or 15)
+    if name == "resumen_operaciones":
+        return operations_summary()
+    if name == "listar":
+        return list_entities(str(args.get("tipo", "")), str(args.get("texto", "") or ""))
+    return _execute_with_lists(name, args)
