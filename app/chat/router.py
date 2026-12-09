@@ -1413,10 +1413,16 @@ def chat_stream(body: ChatRequest, user: dict = Depends(require_auth)):
                     full_reply.append(deterministic)
                     yield f"data: {deterministic.replace(chr(10), chr(92) + 'n')}\n\n"
                 else:
-                    for chunk in llm.generate_stream(messages):
-                        full_reply.append(chunk)
-                        escaped = chunk.replace("\n", "\\n")
-                        yield f"data: {escaped}\n\n"
+                    try:
+                        # Herramientas de solo lectura primero (mismo camino que la voz).
+                        tool_reply = _run_tool_chain(_build_system_prompt(user["id"], query, chat_id, with_lookup=False), chat_messages)
+                        full_reply.append(tool_reply)
+                        yield f"data: {tool_reply.replace(chr(10), chr(92) + 'n')}\n\n"
+                    except RuntimeError:
+                        for chunk in llm.generate_stream(messages):
+                            full_reply.append(chunk)
+                            escaped = chunk.replace("\n", "\\n")
+                            yield f"data: {escaped}\n\n"
             except RuntimeError as e:
                 if _is_quota_error(e):
                     try:
