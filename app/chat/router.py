@@ -1091,8 +1091,9 @@ def _in_bahia_blanca(address: str) -> tuple[bool, str]:
 
 
 def _normalize_address(text: str) -> str:
+    """Sin localidad explícita (sin coma), se asume Bahía Blanca."""
     clean = (text or "").strip()
-    if "bahia blanca" not in clean.lower().replace("í", "i").replace("á", "a"):
+    if "," not in clean:
         clean = f"{clean}, Bahía Blanca"
     return clean
 
@@ -1120,7 +1121,9 @@ def _trip_tool(name: str, args: dict, user_id: str, chat_id: str | None) -> str:
     origin = _normalize_address(str(args.get("origen", "")))
     destination = _normalize_address(str(args.get("destino", "")))
     if name in ("cotizar_viaje", "proponer_viaje"):
-        for label in (origin, destination):
+        for raw, label in ((args.get("origen", ""), origin), (args.get("destino", ""), destination)):
+            if "," in str(raw):
+                continue  # el operador indicó la localidad: se respeta (playa, otra ciudad, etc.)
             inside, _ = _in_bahia_blanca(label)
             if not inside:
                 return (f"'{label}' no quedó ubicada en Bahía Blanca. Pedile al operador que confirme la dirección "
@@ -1132,7 +1135,7 @@ def _trip_tool(name: str, args: dict, user_id: str, chat_id: str | None) -> str:
         if 1 in opts:
             parts.append(f"- Livre Premium (efectivo al conductor): ARS {opts[1]['fare']}")
         if 2 in opts:
-            parts.append(f"- Livre Ahorro (Mercado Pago): ARS {opts[2]['fare']}")
+            parts.append(f"- Livre Ahorro: ARS {opts[2]['fare']}")
         parts.append("No se creó ningún viaje.")
         return "\n".join(parts)
     if name == "cancelar_viaje":
@@ -1157,7 +1160,7 @@ def _trip_tool(name: str, args: dict, user_id: str, chat_id: str | None) -> str:
         wanted = {"premium": 1, "ahorro": 2, "libre ahorro": 2, "libre premium": 1}.get(tipo)
         if wanted is None or wanted not in opts:
             prem = f"Livre Premium (efectivo) ARS {opts[1]['fare']}" if 1 in opts else "Premium no disponible"
-            ahor = f"Livre Ahorro (Mercado Pago) ARS {opts[2]['fare']}" if 2 in opts else "Ahorro no disponible"
+            ahor = f"Livre Ahorro ARS {opts[2]['fare']}" if 2 in opts else "Ahorro no disponible"
             if chat_id:
                 import time as _t2
                 _PENDING_TRIPS[chat_id] = {"kind": "choose", "passenger": passenger, "origin": origin,
@@ -1331,7 +1334,7 @@ def _build_system_prompt(user_id: str, query: str = "", chat_id: str | None = No
         + (f"Contexto operativo relevante:\n{memory_text}\n\n" if memory_text else "")
         + f"Estilo:\n{style_context['sources']['style']}\n\n"
         + "Rol de LIVI dentro del dashboard:\n"
-        + "Herramientas: para choferes, vehículos, patentes, propietarios, comisiones o tarifa, consultá con buscar_chofer, buscar_vehiculo, buscar_propietario, resumen_comisiones_mes o ver_tarifa antes de responder; para dónde está un chofer usá ubicacion_chofer y para viajes en curso usá viajes_activos; para cotizar usá cotizar_viaje; para saber quién aceptó o el historial de un viaje usá detalle_viaje; para cancelar un viaje usá cancelar_viaje y pedí 'confirmar'. Si una herramienta devuelve error, decí el error exacto y qué dato falta; nunca inventes etapas, funciones futuras ni limitaciones que no estén en las herramientas. Para la dirección exacta de un chofer usá ubicacion_chofer y decí la calle y el número si aparece. Para crear un viaje usá proponer_viaje y decí que queda pendiente de confirmación: nunca digas que fue creado hasta que el operador confirme. Si una búsqueda no encuentra nada, decilo y pedí el dato que falta. Nunca inventes nombres, patentes ni montos.\n\n"
+        + "Herramientas: para choferes, vehículos, patentes, propietarios, comisiones o tarifa, consultá con buscar_chofer, buscar_vehiculo, buscar_propietario, resumen_comisiones_mes o ver_tarifa antes de responder; para dónde está un chofer usá ubicacion_chofer y para viajes en curso usá viajes_activos; para cotizar usá cotizar_viaje; para saber quién aceptó o el historial de un viaje usá detalle_viaje; para cancelar un viaje usá cancelar_viaje y pedí 'confirmar'. Si una herramienta devuelve error, decí el error exacto y qué dato falta; nunca inventes etapas, funciones futuras ni limitaciones que no estén en las herramientas. Para la dirección exacta de un chofer usá ubicacion_chofer y decí la calle y el número si aparece. Las direcciones son de Bahía Blanca (incluye Cerri e Ingeniero White) salvo que el operador nombre otra localidad: no preguntes la ciudad. Desde el dashboard los viajes Premium y Ahorro se crean sin pago previo: nunca pidas Mercado Pago. No vuelvas a pedir datos que el operador ya dio en esta conversación. Para crear un viaje usá proponer_viaje y decí que queda pendiente de confirmación: nunca digas que fue creado hasta que el operador confirme. Si una búsqueda no encuentra nada, decilo y pedí el dato que falta. Nunca inventes nombres, patentes ni montos.\n\n"
         + "El usuario es un operador autenticado de Livre y este chat tiene acceso de solo lectura a los datos operativos incluidos arriba. "
         + "Cuando pregunte por números, viajes, estados, choferes, mensajes, comisiones o pagos, respondé usando esos datos concretos y aclarando el período o alcance disponible. "
         + "Nunca digas que no tenés acceso a la información interna si la respuesta está en 'Datos operativos actuales' o 'Contexto operativo relevante'. "
@@ -1528,7 +1531,15 @@ def livi_voice_query(body: LiviVoiceQuery, user: dict = Depends(require_auth)):
     question = body.question.strip()
     if not question:
         raise HTTPException(status_code=422, detail="Pregunta vacía")
-    result = chat(ChatRequest(messages=[Message(role="user", content=question)], chat_id=body.chat_id), user)
+    history: list[Message] = []
+    if body.chat_id:
+        try:
+            for m in repo.get_messages(body.chat_id, user["id"])[-12:]:
+                if m.get("role") in ("user", "assistant") and m.get("content"):
+                    history.append(Message(role=m["role"], content=str(m["content"])[:2000]))
+        except Exception as exc:  # noqa: BLE001
+            print(f">>> [VOICE] history error: {exc}", flush=True)
+    result = chat(ChatRequest(messages=history + [Message(role="user", content=question)], chat_id=body.chat_id), user)
     return {"reply": result.get("reply", ""), "chat_id": result.get("chat_id")}
 
 
