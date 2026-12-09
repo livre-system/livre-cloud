@@ -1061,8 +1061,9 @@ TRIP_TOOL_SPECS = [
                 "origen": {"type": "STRING", "description": "Dirección de origen"},
                 "destino": {"type": "STRING", "description": "Dirección de destino"},
                 "pasajero": {"type": "STRING", "description": "Nombre del pasajero"},
+                "tipo": {"type": "STRING", "description": "'premium' (efectivo al conductor) o 'ahorro' (Mercado Pago). Obligatorio: preguntarlo al operador antes."},
             },
-            "required": ["origen", "destino", "pasajero"],
+            "required": ["origen", "destino", "pasajero", "tipo"],
         },
     },
 ]
@@ -1098,7 +1099,14 @@ def _trip_tool(name: str, args: dict, user_id: str, chat_id: str | None) -> str:
     destination = str(args.get("destino", "")).strip()
     if name == "cotizar_viaje":
         quote = _safe_quote(origin, destination)
-        return f"Cotización de {origin} a {destination}: ARS {quote.get('fare')}. No se creó ningún viaje."
+        opts = {o["service_type_id"]: o for o in quote.get("options", [])}
+        parts = [f"Cotización de {origin} a {destination} ({quote.get('distance_km')} km):"]
+        if 1 in opts:
+            parts.append(f"- Livre Premium (efectivo al conductor): ARS {opts[1]['fare']}")
+        if 2 in opts:
+            parts.append(f"- Livre Ahorro (Mercado Pago): ARS {opts[2]['fare']}")
+        parts.append("No se creó ningún viaje.")
+        return "\n".join(parts)
     if name == "cancelar_viaje":
         import time as _t
         trip_id = int(args.get("viaje_id"))
@@ -1116,19 +1124,28 @@ def _trip_tool(name: str, args: dict, user_id: str, chat_id: str | None) -> str:
     if name == "proponer_viaje":
         passenger = str(args.get("pasajero", "")).strip() or "Pasajero"
         quote = _safe_quote(origin, destination)
+        opts = {o["service_type_id"]: o for o in quote.get("options", [])}
+        tipo = str(args.get("tipo", "") or "").strip().lower()
+        wanted = {"premium": 1, "ahorro": 2, "libre ahorro": 2, "libre premium": 1}.get(tipo)
+        if wanted is None or wanted not in opts:
+            prem = f"Livre Premium ARS {opts[1]['fare']}" if 1 in opts else "Premium no disponible"
+            ahor = f"Livre Ahorro ARS {opts[2]['fare']}" if 2 in opts else "Ahorro no disponible"
+            return (f"Falta elegir el servicio. Preguntá al operador: {prem} o {ahor}. "
+                    "Volvé a llamar a proponer_viaje con tipo 'premium' o 'ahorro' cuando responda.")
+        chosen = opts[wanted]
         payload = {
             "origin": origin,
             "destination": destination,
             "passenger": passenger,
             "whatsapp_user": passenger if len(passenger) >= 2 else "dashboard",
-            "fare": str(quote.get("fare")),
-            "service_type_id": int(quote.get("service_type_id") or 1),
+            "fare": str(chosen["fare"]),
+            "service_type_id": wanted,
             "activity_type": "real",
         }
         if chat_id:
             _PENDING_TRIPS[chat_id] = {"kind": "create", "payload": payload, "user_id": str(user_id), "expires": time.time() + 600}
         return (f"Propuesta lista, todavía no creada: viaje para {passenger} de {origin} a {destination} "
-                f"por ARS {payload['fare']}. Pedile al operador que responda 'confirmar' para crearlo "
+                f"por ARS {payload['fare']} ({'Livre Premium' if wanted == 1 else 'Livre Ahorro'}). Pedile al operador que responda 'confirmar' para crearlo "
                 f"(vence en 10 minutos).")
     return f"Herramienta desconocida: {name}"
 
