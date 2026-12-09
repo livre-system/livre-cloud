@@ -277,3 +277,60 @@ def admin_context(query: str) -> str:
         blocks.append(tariff_summary())
     text = "\n\n".join(b for b in blocks if b)
     return text
+
+
+# ── Herramientas de solo lectura que el modelo puede llamar (Gemini functionDeclarations) ──
+
+TOOL_SPECS = [
+    {
+        "name": "buscar_chofer",
+        "description": "Busca choferes por nombre (parcial, sin importar tildes). Devuelve su estado, vehículos asignados y propietario.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"nombre": {"type": "STRING", "description": "Nombre y/o apellido del chofer"}},
+            "required": ["nombre"],
+        },
+    },
+    {
+        "name": "buscar_vehiculo",
+        "description": "Busca vehículos por patente, marca o modelo. Devuelve ficha técnica y propietario.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"texto": {"type": "STRING", "description": "Patente (ej. AB123CD), marca o modelo"}},
+            "required": ["texto"],
+        },
+    },
+    {
+        "name": "buscar_propietario",
+        "description": "Busca propietarios de vehículos por nombre o apellido.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"nombre": {"type": "STRING", "description": "Nombre o apellido del propietario"}},
+            "required": ["nombre"],
+        },
+    },
+    {
+        "name": "resumen_comisiones_mes",
+        "description": "Totales de comisiones del mes en curso: viajes, total facturado, comisión y pendientes de liquidar.",
+        "parameters": {"type": "OBJECT", "properties": {}},
+    },
+    {
+        "name": "ver_tarifa",
+        "description": "Tarifa configurada: rate, precio premium por km, costo fijo y descuento ahorro.",
+        "parameters": {"type": "OBJECT", "properties": {}},
+    },
+]
+
+
+def execute_tool(name: str, args: dict) -> str:
+    if name == "buscar_chofer":
+        return find_drivers(str(args.get("nombre", ""))) or "No hay choferes que coincidan con ese nombre."
+    if name == "buscar_vehiculo":
+        return find_vehicles(str(args.get("texto", ""))) or "No hay vehículos que coincidan con ese dato."
+    if name == "buscar_propietario":
+        return find_owners(str(args.get("nombre", ""))) or "No hay propietarios que coincidan con ese nombre."
+    if name == "resumen_comisiones_mes":
+        return commissions_summary()
+    if name == "ver_tarifa":
+        return tariff_summary() or "No hay tarifa configurada."
+    return f"Herramienta desconocida: {name}"

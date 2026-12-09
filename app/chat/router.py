@@ -1021,7 +1021,25 @@ def _get_operational_context(query: str = "") -> str:
         return ""
 
 
-def _build_system_prompt(user_id: str, query: str = "", chat_id: str | None = None) -> str:
+def _supports_tools(llm) -> bool:
+    from app.llm.gemini import GeminiProvider
+    return isinstance(llm, GeminiProvider)
+
+
+def _generate_with_tools(llm, system_prompt: str, chat_messages: list[dict]) -> str:
+    from app.llm.gemini import generate_with_tools
+    from app.chat.admin_lookup import TOOL_SPECS, execute_tool
+    return generate_with_tools(
+        system_prompt,
+        chat_messages,
+        TOOL_SPECS,
+        execute_tool,
+        model=llm.model,
+        keys=llm.keys,
+    )
+
+
+def _build_system_prompt(user_id: str, query: str = "", chat_id: str | None = None, with_lookup: bool = True) -> str:
     sources = get_livre_sources()
     base_context = compile_base_context(sources)
     style_context = compile_style_context(sources)
@@ -1033,7 +1051,7 @@ def _build_system_prompt(user_id: str, query: str = "", chat_id: str | None = No
 
     operational_text = _get_operational_context(query)
     from app.chat.admin_lookup import admin_context
-    lookup_text = admin_context(query)
+    lookup_text = admin_context(query) if with_lookup else ""
     if lookup_text:
         operational_text = (operational_text + "\n\n" if operational_text else "") + lookup_text
     print(f">>> SYSTEM PROMPT MEMORY: {len(memory_text)} chars", flush=True)
@@ -1043,6 +1061,7 @@ def _build_system_prompt(user_id: str, query: str = "", chat_id: str | None = No
         + (f"Contexto operativo relevante:\n{memory_text}\n\n" if memory_text else "")
         + f"Estilo:\n{style_context['sources']['style']}\n\n"
         + "Rol de LIVI dentro del dashboard:\n"
+        + "Herramientas: para choferes, vehículos, patentes, propietarios, comisiones o tarifa, consultá con buscar_chofer, buscar_vehiculo, buscar_propietario, resumen_comisiones_mes o ver_tarifa antes de responder. Si una búsqueda no encuentra nada, decilo y pedí el dato que falta. Nunca inventes nombres, patentes ni montos.\n\n"
         + "El usuario es un operador autenticado de Livre y este chat tiene acceso de solo lectura a los datos operativos incluidos arriba. "
         + "Cuando pregunte por números, viajes, estados, choferes, mensajes, comisiones o pagos, respondé usando esos datos concretos y aclarando el período o alcance disponible. "
         + "Nunca digas que no tenés acceso a la información interna si la respuesta está en 'Datos operativos actuales' o 'Contexto operativo relevante'. "
@@ -1276,7 +1295,10 @@ def chat(body: ChatRequest, user: dict = Depends(require_auth)):
         else:
             llm = get_llm_provider(body.provider)
             try:
-                reply = llm.generate(messages)
+                if _supports_tools(llm):
+                    reply = _generate_with_tools(llm, _build_system_prompt(user["id"], query, chat_id, with_lookup=False), chat_messages)
+                else:
+                    reply = llm.generate(messages)
             except RuntimeError as e:
                 if _is_quota_error(e):
                     fallback = _get_fallback_provider(llm.__class__.__name__.lower().replace("provider", ""))

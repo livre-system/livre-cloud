@@ -93,3 +93,67 @@ class GeminiProvider(LLMProvider):
                 continue
 
         raise RuntimeError(f"Todas las claves fallaron. Último error: {last_error}")
+
+
+def _post_with_key_rotation(model: str, body: dict, keys: list[str]) -> dict:
+    last_error = None
+    for key in keys:
+        url = (
+            f"https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{model}:generateContent?key={key}"
+        )
+        try:
+            response = httpx.post(url, json=body, timeout=60)
+            if response.status_code in (429, 503):
+                last_error = response.text
+                continue
+            response.raise_for_status()
+            return response.json()
+        except httpx.HTTPStatusError as e:
+            last_error = str(e)
+            continue
+    raise RuntimeError(f"Todas las claves fallaron. Último error: {last_error}")
+
+
+def generate_with_tools(
+    system_prompt: str,
+    messages: list[dict],
+    tools: list[dict],
+    executor,
+    model: str | None = None,
+    keys: list[str] | None = None,
+    max_steps: int = 6,
+) -> str:
+    """Bucle de llamadas a funciones de Gemini. executor(name, args) -> str (solo lectura)."""
+    keys = keys or _load_api_keys()
+    contents = [
+        {
+            "role": "user" if m["role"] == "user" else "model",
+            "parts": [{"text": m["content"]}],
+        }
+        for m in messages
+        if m["role"] != "system"
+    ]
+    body = {
+        "system_instruction": {"parts": [{"text": system_prompt}]},
+        "tools": [{"functionDeclarations": tools}],
+        "generationConfig": {"temperature": 0.2},
+    }
+    for _ in range(max_steps):
+        body["contents"] = contents
+        data = _post_with_key_rotation(model or os.getenv("LLM_MODEL", "gemini-3.1-flash-lite"), body, keys)
+        candidate = data["candidates"][0]["content"]
+        parts = candidate.get("parts", [])
+        calls = [p["functionCall"] for p in parts if "functionCall" in p]
+        if not calls:
+            return "".join(p.get("text", "") for p in parts).strip()
+        contents.append({"role": "model", "parts": parts})
+        responses = []
+        for call in calls:
+            try:
+                result = executor(call.get("name", ""), call.get("args", {}) or {})
+            except Exception as exc:  # noqa: BLE001
+                result = f"Error al consultar: {exc}"
+            responses.append({"functionResponse": {"name": call.get("name", ""), "response": {"result": result}}})
+        contents.append({"role": "user", "parts": responses})
+    return "No pude completar la consulta con los datos disponibles. Probá con un nombre o una patente más precisos."
