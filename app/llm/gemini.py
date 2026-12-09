@@ -1,4 +1,4 @@
-from app.core.config import GOOGLE_CLIENT_ID  # fuerza load_dotenv
+import app.core.config  # noqa: F401  carga .env antes de leer variables
 import os
 import json
 import httpx
