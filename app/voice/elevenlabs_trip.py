@@ -1525,7 +1525,12 @@ async def elevenlabs_cancel(request: Request):
     try:
         raw_body = await request.body()
         signature = request.headers.get("elevenlabs-signature", "")
-        if ELEVENLABS_WEBHOOK_SECRET and not _verify_elevenlabs_signature(raw_body, signature):
+        tool_secret = os.getenv("ELEVENLABS_CANCEL_TOOL_SECRET", "")
+        tool_ok = bool(tool_secret) and hmac.compare_digest(
+            request.headers.get("x-livre-tool-secret", ""), tool_secret
+        )
+        sig_ok = (not ELEVENLABS_WEBHOOK_SECRET) or _verify_elevenlabs_signature(raw_body, signature)
+        if not (tool_ok or sig_ok):
             raise HTTPException(status_code=401, detail="Firma de ElevenLabs inválida")
         body = json.loads(raw_body.decode("utf-8"))
     except HTTPException:
