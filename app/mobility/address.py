@@ -1,4 +1,4 @@
-"""Dirección corta para mostrar en todas las apps: "Calle número, Localidad, Provincia".
+"""Dirección corta para mostrar en todas las apps: "Calle número, Localidad".
 
 No cambia el dato guardado en livi_trips; sólo define cómo se muestra.
 Las apps reciben origin_short y destination_short en cada viaje.
@@ -17,7 +17,8 @@ def short_address(raw: str | None) -> str:
     text = re.sub(r",\s*Argentina$", "", text, flags=re.IGNORECASE).strip()
     if not text:
         return ""
-    parts = [p.strip() for p in text.split(",") if p.strip()]
+    parts = [re.sub(r"^[A-Z]?\d{4}[A-Z]{0,3}\s+", "", p.strip(), flags=re.IGNORECASE) for p in text.split(",") if p.strip()]
+    parts = [p for p in parts if p and not re.match(r"^Provincia de ", p, re.IGNORECASE) and not re.match(r"^Buenos Aires$", p, re.IGNORECASE)]
     if not parts:
         return text
     if _NUMBER.match(parts[0]) and len(parts) > 1:
@@ -38,9 +39,4 @@ def short_address(raw: str | None) -> str:
         None,
     ) or (_PARTIDO.sub("", partido) if partido else "")
     province = next((p for p in rest if re.match(r"^Buenos Aires$", p, re.IGNORECASE)), None) or (rest[-1] if rest else "")
-    out = [street]
-    if city:
-        out.append(city)
-    if province and province != city:
-        out.append(province)
-    return ", ".join(out)
+    return f"{street}, {city}" if city else street
