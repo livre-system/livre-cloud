@@ -223,6 +223,14 @@ def compute_trip_quote(payload: TripQuoteRequest):
         else:
             origin = geocode_address(origin_text)
             destination = geocode_address(destination_text)
+        # Toda dirección necesita localidad: Bahía Blanca, Cerri, Ingeniero White o Grünbein.
+        locality_re = re.compile(r"bah[ií]a blanca|cerri|ingeniero white|gr[uü]nbein", re.IGNORECASE)
+        for label, text, geo in (("origen", origin_text, origin), ("destino", destination_text, destination)):
+            if not (locality_re.search(text or "") or locality_re.search(str(geo.get("formatted_address", "")))):
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Falta la localidad del {label}. Pedí la calle y número, con Bahía Blanca, Cerri, Ingeniero White o Grünbein.",
+                )
         distance_km = route_distance_km(origin, destination)
         options = historical_options(Decimal(str(distance_km)))
         option = next((item for item in options if str(item.get("transportTypeId")) == "2"), options[0])
