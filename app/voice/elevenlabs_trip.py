@@ -757,6 +757,34 @@ def _get_latest_active_trip(whatsapp_user: str) -> dict | None:
         return cur.fetchone()
 
 
+# Estados que el pasajero puede cancelar por WhatsApp: si hay uno de estos, no se abre otro viaje.
+OPEN_TRIP_STATUSES = ('pending', 'searching', 'scheduled', 'assigned', 'arriving', 'in_progress', 'conflict')
+
+
+def _get_open_trip_for_passenger(whatsapp_user: str, whatsapp_phone: str) -> dict | None:
+    """Busca un viaje abierto del pasajero comparando solo dígitos.
+
+    La identidad llega con y sin '+' según el canal (conversation_init la guarda sin '+'),
+    por eso no se compara por igualdad exacta.
+    """
+    digits = re.sub(r"\D", "", whatsapp_user or whatsapp_phone or "")
+    if not digits:
+        return None
+    with get_cursor() as cur:
+        cur.execute(
+            """
+            SELECT * FROM livi_trips
+            WHERE (regexp_replace(COALESCE(whatsapp_user, ''), '[^0-9]', '', 'g') = %s
+                   OR regexp_replace(COALESCE(whatsapp_phone, ''), '[^0-9]', '', 'g') = %s)
+              AND status IN %s
+            ORDER BY created_at DESC
+            LIMIT 1;
+            """,
+            (digits, digits, OPEN_TRIP_STATUSES),
+        )
+        return cur.fetchone()
+
+
 def _trip_status_message(trip: dict) -> str:
     messages = {
         "pending": "El viaje fue recibido y está por entrar en asignación.",
@@ -1388,6 +1416,23 @@ async def elevenlabs_trip(request: Request):
                 f"Origen: {existing['origen']} → Destino: {existing['destino']}."
             ),
             "tracking_url": _tracking_url(existing.get("tracking_token")),
+        }
+
+    # ── 4b. Un pasajero no puede tener dos viajes abiertos ───────────────────
+    # Cubre el caso de una conversación nueva del mismo número mientras el viaje anterior sigue activo.
+    open_trip = _get_open_trip_for_passenger(whatsapp_user, whatsapp_phone)
+    if open_trip:
+        log.info(
+            "[ELEVEN TRIP] viaje abierto existente — no se crea otro conversation_id=%r trip_id=%s status=%s",
+            conversation_id, open_trip["id"], open_trip["status"],
+        )
+        return {
+            "result": (
+                f"Ya tenés un viaje abierto. Origen: {open_trip['origen']} → Destino: {open_trip['destino']}. "
+                f"{_trip_status_message(open_trip)} No registré un viaje nuevo."
+            ),
+            "tracking_url": _tracking_url(open_trip.get("tracking_token")),
+            "trip_id": open_trip["id"],
         }
 
     # ── 5. Guardar el viaje ──────────────────────────────────────────────────
