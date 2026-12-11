@@ -1,0 +1,245 @@
+"""Aviso quincenal de comisión a choferes por WhatsApp (plantilla aprobada por Meta).
+
+Período: día 1 informa 16 a fin del mes anterior; día 16 informa 1 al 15 del mes.
+Comisión: 15% del total de viajes Premium completados del chofer.
+Modos (variable DRIVER_COMMISSION_MODE):
+  - off   : no envía nada (valor por defecto).
+  - test  : envía todos los avisos al número DRIVER_COMMISSION_TEST_RECIPIENT.
+  - live  : envía a cada chofer a su número registrado.
+Cada envío queda en livre_driver_commission_notices; no se reenvía si ya existe.
+"""
+
+import asyncio
+import calendar
+import logging
+import os
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+from zoneinfo import ZoneInfo
+
+import httpx
+
+from app.core.database import get_cursor
+from app.voice.elevenlabs_trip import (
+    ELEVENLABS_AGENT_ID,
+    ELEVENLABS_API_URL,
+    ELEVENLABS_WHATSAPP_PHONE_NUMBER_ID,
+    ELEVENLABS_WHATSAPP_TEMPLATE_LANGUAGE,
+    _normalize_e164,
+)
+
+log = logging.getLogger("uvicorn.error")
+BA_TZ = ZoneInfo("America/Argentina/Buenos_Aires")
+COMMISSION_RATE = Decimal("0.15")
+MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio",
+          "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
+
+
+def _template_name() -> str:
+    return os.getenv("ELEVENLABS_DRIVER_COMMISSION_TEMPLATE_NAME", "comision_chofer_quincenal").strip()
+
+
+def _mode() -> str:
+    mode = os.getenv("DRIVER_COMMISSION_MODE", "off").strip().lower()
+    return mode if mode in {"off", "test", "live"} else "off"
+
+
+def period_for_run(today: date) -> tuple[date, date] | None:
+    """Devuelve el período que corresponde informar en la fecha dada."""
+    if today.day == 1:
+        last_prev = today - timedelta(days=1)
+        return last_prev.replace(day=16), last_prev
+    if today.day == 16:
+        return today.replace(day=1), today.replace(day=15)
+    return None
+
+
+def period_label(start: date, end: date) -> str:
+    if start.month == end.month and start.year == end.year:
+        return f"del {start.day} al {end.day} de {MONTHS[end.month - 1]}"
+    return f"del {start.day} de {MONTHS[start.month - 1]} al {end.day} de {MONTHS[end.month - 1]}"
+
+
+def _money(value) -> str:
+    amount = Decimal(str(value or 0)).quantize(Decimal("1"))
+    return "$" + f"{int(amount):,}".replace(",", ".")
+
+
+def _bounds(start: date, end: date) -> tuple[datetime, datetime]:
+    begin = datetime(start.year, start.month, start.day, tzinfo=BA_TZ)
+    stop = datetime(end.year, end.month, end.day, tzinfo=BA_TZ) + timedelta(days=1)
+    return begin, stop
+
+
+def build_driver_summaries(start: date, end: date) -> list[dict]:
+    begin, stop = _bounds(start, end)
+    with get_cursor() as cur:
+        cur.execute(
+            """
+            SELECT a.user_id AS driver_user_id,
+                   COALESCE(NULLIF(u.name, ''), NULLIF(u.username, ''), 'Chofer') AS driver_name,
+                   COALESCE(NULLIF(dp.phone_number, ''), NULLIF(d.raw_payload->>'phoneNumber', '')) AS phone_number,
+                   COUNT(*) AS trips,
+                   COALESCE(SUM(COALESCE(t.original_fare, t.fare)), 0) AS total
+            FROM livi_trips t
+            JOIN livre_driver_accounts a ON a.user_id = t.assigned_driver_user_id
+            JOIN livre_users u ON u.id = a.user_id
+            LEFT JOIN magiis_crm_drivers d ON d.magiis_id = a.magiis_driver_id
+            LEFT JOIN livre_crm_driver_profiles dp ON dp.driver_user_id = a.user_id
+            WHERE t.status = 'completed'
+              AND t.service_type_id = '1'
+              AND COALESCE(t.updated_at, t.created_at) >= %s
+              AND COALESCE(t.updated_at, t.created_at) < %s
+            GROUP BY a.user_id, u.name, u.username, dp.phone_number, d.raw_payload
+            HAVING COUNT(*) > 0
+            ORDER BY driver_name
+            """,
+            (begin, stop),
+        )
+        rows = cur.fetchall()
+    summaries = []
+    for row in rows:
+        total = Decimal(str(row["total"]))
+        summaries.append({
+            "driver_user_id": row["driver_user_id"],
+            "driver_name": row["driver_name"],
+            "phone": _normalize_e164(str(row["phone_number"] or "")),
+            "trips": int(row["trips"]),
+            "total": total,
+            "commission": (total * COMMISSION_RATE).quantize(Decimal("0.01")),
+        })
+    return summaries
+
+
+def _send_template(recipient: str, summary: dict, start: date, end: date) -> int:
+    api_key = os.getenv("ELEVENLABS_API_KEY", "")
+    if not api_key:
+        raise RuntimeError("ELEVENLABS_API_KEY no configurada")
+    params = [
+        summary["driver_name"],
+        period_label(start, end),
+        str(summary["trips"]),
+        _money(summary["total"]),
+        _money(summary["commission"]),
+    ]
+    payload = {
+        "whatsapp_phone_number_id": ELEVENLABS_WHATSAPP_PHONE_NUMBER_ID,
+        "whatsapp_user_id": recipient,
+        "template_name": _template_name(),
+        "template_language_code": ELEVENLABS_WHATSAPP_TEMPLATE_LANGUAGE,
+        "template_params": [
+            {"type": "body", "parameters": [{"type": "text", "text": p} for p in params]}
+        ],
+        "agent_id": ELEVENLABS_AGENT_ID,
+    }
+    response = httpx.post(
+        ELEVENLABS_API_URL,
+        headers={"xi-api-key": api_key, "Content-Type": "application/json"},
+        json=payload,
+        timeout=20.0,
+    )
+    return response.status_code
+
+
+def _claim(summary: dict, start: date, end: date, mode: str, recipient: str) -> bool:
+    """Reserva el aviso antes de enviarlo: evita duplicados aunque se repita la corrida."""
+    with get_cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO livre_driver_commission_notices
+                (driver_user_id, driver_name, period_start, period_end, mode, recipient, trips, total, commission, status)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'pending')
+            ON CONFLICT (driver_user_id, period_start, mode) DO NOTHING
+            RETURNING id
+            """,
+            (summary["driver_user_id"], summary["driver_name"], start, end, mode, recipient,
+             summary["trips"], summary["total"], summary["commission"]),
+        )
+        return cur.fetchone() is not None
+
+
+def _finish(summary: dict, start: date, mode: str, status: str, provider_status: int | None, error: str | None) -> None:
+    with get_cursor() as cur:
+        cur.execute(
+            """
+            UPDATE livre_driver_commission_notices
+            SET status = %s, provider_status = %s, error = %s,
+                sent_at = CASE WHEN %s = 'sent' THEN now() ELSE sent_at END
+            WHERE driver_user_id = %s AND period_start = %s AND mode = %s
+            """,
+            (status, provider_status, error, status, summary["driver_user_id"], start, mode),
+        )
+
+
+def run_period(start: date, end: date, mode: str | None = None, dry_run: bool = False) -> dict:
+    """Envía (o simula) los avisos del período. Devuelve un resumen."""
+    mode = mode or _mode()
+    test_recipient = _normalize_e164(os.getenv("DRIVER_COMMISSION_TEST_RECIPIENT", ""))
+    summaries = build_driver_summaries(start, end)
+    result = {"period_start": str(start), "period_end": str(end), "mode": mode,
+              "dry_run": dry_run, "items": []}
+    for summary in summaries:
+        if mode == "test":
+            recipient = test_recipient
+        else:
+            recipient = summary["phone"]
+        item = {
+            "driver_name": summary["driver_name"],
+            "trips": summary["trips"],
+            "total": str(summary["total"]),
+            "commission": str(summary["commission"]),
+            "recipient_known": bool(recipient),
+        }
+        if dry_run:
+            item["status"] = "dry_run"
+            result["items"].append(item)
+            continue
+        if mode == "off":
+            item["status"] = "off"
+            result["items"].append(item)
+            continue
+        if not recipient:
+            item["status"] = "sin_telefono"
+            result["items"].append(item)
+            if _claim(summary, start, end, mode, ""):
+                _finish(summary, start, mode, "sin_telefono", None, "El chofer no tiene teléfono registrado")
+            continue
+        if not _claim(summary, start, end, mode, recipient):
+            item["status"] = "ya_enviado"
+            result["items"].append(item)
+            continue
+        try:
+            code = _send_template(recipient, summary, start, end)
+            status = "sent" if code < 400 else "error"
+            _finish(summary, start, mode, status, code, None if status == "sent" else f"HTTP {code}")
+            item["status"] = status
+        except Exception as exc:
+            log.exception("[DRIVER COMMISSION] fallo envío driver=%s", summary["driver_user_id"])
+            _finish(summary, start, mode, "error", None, str(exc)[:300])
+            item["status"] = "error"
+        result["items"].append(item)
+    return result
+
+
+def run_due_period_now(today: date | None = None) -> dict | None:
+    today = today or datetime.now(BA_TZ).date()
+    period = period_for_run(today)
+    if not period:
+        return None
+    return run_period(*period)
+
+
+async def commission_notice_loop():
+    """Revisa cada 30 minutos si corresponde enviar el aviso (días 1 y 16, desde las 9 h)."""
+    while True:
+        try:
+            now = datetime.now(BA_TZ)
+            if _mode() != "off" and now.day in (1, 16) and now.hour >= 9:
+                result = await asyncio.to_thread(run_due_period_now, now.date())
+                if result and result["items"]:
+                    log.info("[DRIVER COMMISSION] corrida mode=%s items=%s", result["mode"], len(result["items"]))
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("[DRIVER COMMISSION] error en la revisión")
+        await asyncio.sleep(1800)
