@@ -1074,7 +1074,7 @@ def driver_trips(cur=Depends(get_cursor_dep), user: dict = Depends(require_drive
                END) AS service_type_name,
                t.fare AS fare,
                t.original_fare, t.discount_percentage, t.discount_amount,
-               t.final_fare, t.fare_source, t.whatsapp_user,
+               t.final_fare, t.fare_source, t.whatsapp_user, t.route_distance_km,
                COALESCE(
                    NULLIF(TRIM(CONCAT_WS(' ', NULLIF(passenger.first_name, ''), NULLIF(passenger.last_name, '-'))), ''),
                    NULLIF(t.passenger_name, ''), t.whatsapp_user
@@ -1142,6 +1142,21 @@ def driver_trips(cur=Depends(get_cursor_dep), user: dict = Depends(require_drive
             )
         except Exception:
             continue
+    # Distancia por calle: si el viaje no la tiene (viajes anteriores), se calcula y se guarda.
+    for row in rows[:10]:
+        if row.get("route_distance_km") is not None:
+            continue
+        if row.get("origen_latitude") is None or row.get("destino_latitude") is None:
+            continue
+        try:
+            km = route_distance_km(
+                {"latitude": row["origen_latitude"], "longitude": row["origen_longitude"]},
+                {"latitude": row["destino_latitude"], "longitude": row["destino_longitude"]},
+            )
+            row["route_distance_km"] = km
+            cur.execute("UPDATE livi_trips SET route_distance_km = %s WHERE id = %s", (km, row["id"]))
+        except Exception:
+            log.warning("[DRIVER TRIPS] no se pudo calcular la distancia por calle trip_id=%s", row.get("id"))
     return [_driver_trip(row) for row in rows]
 
 
