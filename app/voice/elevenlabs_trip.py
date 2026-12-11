@@ -758,7 +758,7 @@ def _get_latest_active_trip(whatsapp_user: str) -> dict | None:
 
 
 # Estados que el pasajero puede cancelar por WhatsApp: si hay uno de estos, no se abre otro viaje.
-OPEN_TRIP_STATUSES = ('pending', 'searching', 'scheduled', 'assigned', 'arriving', 'in_progress', 'conflict')
+OPEN_TRIP_STATUSES = ('pending', 'searching', 'scheduled', 'assigned', 'accepted', 'arriving', 'waiting', 'in_progress', 'conflict')
 
 
 def _get_open_trip_for_passenger(whatsapp_user: str, whatsapp_phone: str) -> dict | None:
