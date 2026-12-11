@@ -95,3 +95,36 @@ Railway: proyecto `2b48f541-0813-4f3e-b1f6-ba5d929473d4`, entorno `ef2da46f-8aff
 - livre-cloud: `90d40a9` (autorización por header en cancelación del agente), `69d3777` (localidad obligatoria en cotización), `b359fc0` (viajes searching visibles), `131f04a` (formato corto sin CP ni provincia).
 - livre-conductor: `7e713e9` (formato corto), `14703cf` (versiones de caché), `3ff1ced` (cancelación detectada).
 - livre-chatbot: `746a8c5` (localidad en Crear viaje), `8cffaa8` (formato corto), `410aa1f` (caché).
+
+## 12. Detalle por app
+
+### livre-cloud (backend)
+- FastAPI + psycopg2 en Railway. Migraciones en `app/migrations/` (se aplican al arrancar).
+- Módulos clave: `app/mobility/` (viajes, cotización, conductores, direcciones), `app/crm/` (operaciones, snapshot, travels live), `app/voice/` (bot WhatsApp y voz vía ElevenLabs: `elevenlabs_trip.py`, `elevenlabs_postcall.py`), `app/integrations/` (gateway de canal personalizado `custom_channel.py`, webhook de Meta `meta_webhook.py`), `app/llm/` (cadena de modelos de Livi), `app/payments/` (Mercado Pago).
+- Es la única fuente de verdad: dashboard, apps de conductor y pasajeros y bot consumen esta API.
+- Un push a `main` despliega solo. Revisar `CONTEXTO.md` antes de cambiar contratos.
+
+### livre-chatbot (dashboard admin)
+- Frontend estático: `index.html`, `js/app.js`, `css/style.css` + `css/branding.css`, `css/livi-ia.css`, `css/livre-tokens.css`. Tests en `tests/`.
+- Consume solo livre-cloud. No llama a proveedores externos ni mezcla la identidad del panel con la del pasajero de WhatsApp.
+- Secciones: Operaciones, Visor de mapa, Livi IA, Crear viaje, Gestión de viajes, Choferes, Vehículos, Propietarios, Clientes, Comisiones, Tarifa, Historial/cierres, Ajustes.
+- Horas siempre en `America/Argentina/Buenos_Aires`.
+- Operaciones, tabla, contadores, KPIs y mapa usan la misma colección `snapshot.drivers`. No mezclar con `driver_totals`.
+- Estados `unavailable` y `out_of_service` no apagan el GPS del conductor; solo impiden nuevos ofrecimientos.
+- Reglas de `AGENT.md`: cambios mínimos y aislados, separar visual de backend, validar `node --check js/app.js` y `git diff --check`, probar en desktop y móvil y en ambos temas, verificar el asset publicado tras el deploy. No commitear `.env.local`, `errores/` ni `.gitignore`.
+- Pendiente real: probar un flujo completo autorizado de creación y programación de viajes.
+- Nota: el README dice "deploy frontend: Vercel", pero el resto del contexto dice Railway. Verificar cuál es el real antes de tocar el deploy.
+
+### livre-conductor (app de conductor)
+- Web app vanilla: `js/app.js` (~3000 líneas), `css/styles.css`, `sw.js`, `android/` (APK con Capacitor/Java, poco robusto, ver sección 5).
+- Ver sección 5 para pantallas, GPS, polling, Livi voz y caché.
+- Pendiente: pantalla de oferta (teléfono tocable `tel:`, "No aceptar", chat abierto al aceptar). Y el chat con el pasajero hoy está conectado solo a la app de pasajeros.
+
+### livre-pasajeros (app de pasajeros)
+- Web responsive: `index.html` (seguimiento y pedido), `payment.html`, `privacy.html`, `terms.html`, `support.html`. Shell móvil con Capacitor (`android/`, `ios/`, `capacitor.config.ts`).
+- Pedido: `POST /mobility/requests`. Seguimiento por token privado: `GET /mobility/tracking/{token}` y `.../route?phase=pickup|trip`. Limita los pedidos de prueba a Bahía Blanca y alrededores.
+- Actualiza cada 10 s. Ya tiene chat pasajero-conductor aislado en `passenger_chat`. Ese chat es la base para la mensajería que pide el bot de WhatsApp.
+- Sin token, muestra una demo visual con ruta simulada. Con token, consulta el viaje real y no mueve el vehículo.
+- El navegador nunca llama directo a proveedores externos ni expone credenciales.
+- Legado: aparece MAGIIS en el README. Hoy el dashboard usa snapshots locales en livre-cloud y MAGIIS no interviene en pedido, asignación, estados, GPS ni dashboard.
+- Pendiente: revisar estética y probar seguimiento con direcciones cortas (sección 8, punto 10).
