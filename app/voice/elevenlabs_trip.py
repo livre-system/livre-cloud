@@ -1651,3 +1651,78 @@ async def elevenlabs_cancel(request: Request):
     if conversation_id:
         _delete_outbound_conversation(conversation_id)
     return {"result": "El viaje fue cancelado correctamente en Livre."}
+
+
+# Viajes en los que el pasajero puede escribirle al conductor por WhatsApp:
+# con conductor asignado y en curso, o terminado hace poco (para cerrar dudas).
+PASSENGER_CHAT_STATUSES = ('assigned', 'arriving', 'in_progress')
+PASSENGER_CHAT_AFTER_COMPLETION_MINUTES = 60
+
+
+def _get_chat_eligible_trip(whatsapp_user: str, whatsapp_phone: str) -> dict | None:
+    digits = re.sub(r"\D", "", whatsapp_user or whatsapp_phone or "")
+    if not digits:
+        return None
+    with get_cursor() as cur:
+        cur.execute(
+            """
+            SELECT id, origen, destino, status, tracking_token, assigned_driver_user_id
+            FROM livi_trips
+            WHERE (regexp_replace(COALESCE(whatsapp_user, ''), '[^0-9]', '', 'g') = %s
+                   OR regexp_replace(COALESCE(whatsapp_phone, ''), '[^0-9]', '', 'g') = %s)
+              AND assigned_driver_user_id IS NOT NULL
+              AND (
+                    status IN %s
+                    OR (status = 'completed' AND updated_at > NOW() - (%s * INTERVAL '1 minute'))
+              )
+            ORDER BY created_at DESC
+            LIMIT 1;
+            """,
+            (digits, digits, PASSENGER_CHAT_STATUSES, PASSENGER_CHAT_AFTER_COMPLETION_MINUTES),
+        )
+        return cur.fetchone()
+
+
+@router.post("/passenger-message")
+async def elevenlabs_passenger_message(request: Request):
+    """Tool de WhatsApp: guarda el mensaje del pasajero en el chat del viaje para el conductor."""
+    try:
+        body = await request.json()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="JSON inválido") from exc
+
+    parameters = body.get("parameters", {}) or {}
+    data = body.get("data", {}) or {}
+    message = str(
+        parameters.get("message") or parameters.get("mensaje") or parameters.get("body")
+        or body.get("message") or body.get("mensaje") or ""
+    ).strip()[:1000]
+    if not message:
+        return {"result": "¿Qué querés decirle al conductor? Escribilo en un mensaje."}
+
+    whatsapp_user = _whatsapp_user(body, parameters, data)
+    whatsapp_phone = _whatsapp_phone(body, parameters, data)
+    conversation_id = str(body.get("conversation_id") or parameters.get("conversation_id") or data.get("conversation_id") or "").strip()
+    if conversation_id and not (whatsapp_user or whatsapp_phone):
+        whatsapp_user, whatsapp_phone = _get_saved_identity(conversation_id)
+
+    trip = _get_chat_eligible_trip(whatsapp_user, whatsapp_phone)
+    if not trip:
+        return {"result": "Todavía no hay un conductor asignado a tu viaje, así que no puedo enviarle el mensaje. Cuando te confirmen el conductor, podés escribirle."}
+
+    with get_cursor() as cur:
+        cur.execute(
+            """INSERT INTO livre_trip_messages
+               (trip_id, channel, sender_role, sender_id, body)
+               VALUES (%s, 'passenger_chat', 'passenger', NULL, %s)
+               RETURNING id, trip_id, channel, sender_role, body, created_at""",
+            (trip["id"], message),
+        )
+        saved = cur.fetchone()
+    try:
+        from app.memory.structured_ingestion import schedule_conversation_message
+        schedule_conversation_message(saved["id"], saved["trip_id"], saved["channel"], saved["sender_role"], saved["body"], saved["created_at"])
+    except Exception as exc:
+        log.warning("[ELEVEN PASSENGER MSG] indexación no disponible: %s", type(exc).__name__)
+    log.info("[ELEVEN PASSENGER MSG] stored trip_id=%s message_id=%s", trip["id"], saved["id"])
+    return {"result": "Listo, le mandé tu mensaje al conductor.", "trip_id": trip["id"], "message_id": saved["id"]}
