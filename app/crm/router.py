@@ -830,7 +830,7 @@ def _operational_snapshot(cur, viewer_user_id: str | None = None):
             WHERE t.assigned_driver_user_id = a.user_id
               AND t.status NOT IN ('completed', 'cancelled')
               -- Un viaje abierto de hace días no significa que el chofer esté en viaje.
-              AND COALESCE(t.updated_at, t.created_at) >= NOW() - INTERVAL '12 hours'
+              AND COALESCE(t.created_at, t.updated_at) >= NOW() - INTERVAL '12 hours'
             ORDER BY t.updated_at DESC NULLS LAST, t.id DESC
             LIMIT 1
         ) active_trip ON TRUE
