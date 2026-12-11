@@ -842,7 +842,9 @@ def _operational_snapshot(cur, viewer_user_id: str | None = None):
     for row in cur.fetchall():
         # Operaciones sólo muestra choferes que usan la app (alguna vez iniciaron sesión
         # en la app de conductor). Las cuentas cargadas sin app no entran en el tablero.
-        if not row["has_app_session"]:
+        # Si el GPS llegó hoy, el chofer se muestra aunque la sesión sea anterior.
+        gps_today = bool(row["location_updated_at"] and row["location_updated_at"] >= _local_midnight_utc())
+        if not row["has_app_session"] and not gps_today:
             continue
         busy = row["trip_status"] in {"assigned", "arriving", "in_progress"}
         operational_status = row["operational_status"]
