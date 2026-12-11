@@ -946,11 +946,30 @@ async def conversation_init(request: Request):
         "[ELEVEN TRACE] stage=conversation_init caller_fp=%s called_number=%s conversation_id=%s",
         _diag_identity(whatsapp_user), called_number or "missing", conversation_id or "missing",
     )
-    first_message = (
-        f"Hola, {saved_name}. ¿Desde dónde salís? Escribí la dirección completa en un mensaje 📍"
-        if saved_name
-        else "¡Hola! Soy LIVI, tu asistente de Viaja Livre. ¿Desde dónde salís? Escribí la dirección completa en un mensaje 📍"
-    )
+    # Si el pasajero ya tiene un viaje abierto, la conversación nueva retoma ese viaje
+    # en lugar de volver a pedir origen y destino.
+    open_trip = None
+    try:
+        open_trip = _get_open_trip_for_passenger(whatsapp_user, caller_phone)
+    except Exception:
+        log.exception("[ELEVEN INIT] no se pudo revisar el viaje abierto")
+    greeting = f"Hola, {saved_name}. " if saved_name else "¡Hola! Soy LIVI, tu asistente de Viaja Livre. "
+    if open_trip:
+        status_text = {
+            "assigned": "ya tiene chofer asignado y viene en camino",
+            "accepted": "ya tiene chofer asignado",
+            "arriving": "el chofer ya llegó",
+            "in_progress": "está en curso",
+            "conflict": "tiene un inconveniente",
+        }.get(open_trip.get("status"), "está buscando conductor")
+        first_message = (
+            f"{greeting}Tenés un viaje abierto de {open_trip.get('origen')} a {open_trip.get('destino')}: {status_text}. "
+            "¿Querés que le avise algo al chofer?"
+        )
+    else:
+        first_message = (
+            f"{greeting}¿Desde dónde salís? Escribí la dirección completa en un mensaje 📍"
+        )
     return {
         "type": "conversation_initiation_client_data",
         "dynamic_variables": {
@@ -959,6 +978,8 @@ async def conversation_init(request: Request):
             "livre_whatsapp_phone": caller_phone,
             "livre_passenger_name": saved_name,
             "livre_conversation_id": conversation_id,
+            "livre_open_trip_id": str(open_trip.get("id")) if open_trip else "",
+            "livre_open_trip_status": str(open_trip.get("status")) if open_trip else "",
         },
         "conversation_config_override": {
             "agent": {
