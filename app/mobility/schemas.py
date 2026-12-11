@@ -47,6 +47,7 @@ class TripRequest(BaseModel):
     destination: str = Field(min_length=3, max_length=240)
     passenger: str = Field(default="Pasajero de prueba", min_length=2, max_length=120)
     whatsapp_user: str = Field(default="web-test", min_length=2, max_length=120)
+    source: str | None = Field(default=None, max_length=20)
     fare: Decimal = Field(gt=0)
     service_type_id: int | None = Field(default=None, ge=1)
     activity_type: Literal["real", "test"] = "real"
