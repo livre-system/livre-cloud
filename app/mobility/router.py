@@ -1937,6 +1937,16 @@ def driver_update_live_location(
 ):
     """Stores the driver's latest GPS position even without an active trip."""
     _require_current_driver_device(cur, user, payload.device_id)
+    # Cada ubicación recibida cuenta como actividad de la app: el tablero sólo
+    # muestra choferes con sesión vista hoy.
+    cur.execute(
+        """
+        UPDATE livre_driver_device_sessions
+           SET last_seen_at = NOW()
+         WHERE user_id = %s AND device_id = %s AND active = TRUE
+        """,
+        (user["id"], payload.device_id),
+    )
     cur.execute(
         """
         UPDATE livre_driver_accounts
