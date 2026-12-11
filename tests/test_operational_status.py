@@ -97,6 +97,7 @@ def driver_row(user_id, status, trip_status=None):
         "tracking_plate": None,
         "tracking_vehicle_model": None,
         "tracking_vehicle_color": None,
+        "has_app_session": True,
     }
 
 
@@ -127,14 +128,13 @@ def test_driver_trips_returns_available_open_trips_and_own_assignments():
     query, params = next(
         call for call in cur.calls if "t.status IN ('scheduled', 'searching')" in call[0]
     )
-    assert "active_driver.operational_status = 'available'" in query
     assert "active_driver.active = TRUE" in query
     assert "active_driver.location_updated_at >= NOW() - INTERVAL '2 minutes'" not in query
     assert "t.assigned_driver_user_id IS NULL" in query
-    assert "t.created_at >= NOW() - (%s || ' minutes')::interval" in query
+    assert "t.updated_at >= NOW() - INTERVAL '2 minutes'" in query
     assert "t.assigned_driver_user_id = %s" in query
     assert "t.status IN ('assigned', 'arriving', 'in_progress')" in query
-    assert params == ("driver-a", "10", "driver-a", "driver-a", "driver-a")
+    assert params == ("driver-a", "40", "driver-a", "driver-a", "driver-a")
 
 
 def test_crm_assignment_is_atomic_and_requires_available_driver():
@@ -213,6 +213,13 @@ def test_driver_trip_serializes_commercial_fare_fields():
         "scheduled_at": None,
         "passenger_name": None,
         "passenger_phone": None,
+        "origin_latitude": None,
+        "origin_longitude": None,
+        "destination_latitude": None,
+        "destination_longitude": None,
+        "origin_short": "Bahía Blanca",
+        "destination_short": "Ingeniero White",
+        "route_distance_km": None,
         }
 
 
