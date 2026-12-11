@@ -830,6 +830,58 @@ def _run_local_quote(origen: str, destino: str, coordinates: dict | None = None)
         return {"error": str(exc)}
 
 
+def _saved_passenger_name(phone: str, whatsapp_user: str) -> str:
+    """Nombre guardado del pasajero (CRM o viajes/cotizaciones previos), buscado por teléfono o usuario."""
+    phone_digits = re.sub(r"\D", "", phone or whatsapp_user or "")
+    if not phone_digits:
+        return ""
+    try:
+        with get_cursor() as cur:
+            cur.execute(
+                """SELECT TRIM(CONCAT_WS(' ', first_name, NULLIF(last_name, '-'))) AS passenger_name
+                   FROM livre_crm_passengers
+                   WHERE regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') = %s
+                      OR regexp_replace(COALESCE(whatsapp_user, ''), '[^0-9]', '', 'g') = %s
+                   UNION ALL
+                   SELECT passenger_name
+                   FROM livi_trips
+                   WHERE (regexp_replace(COALESCE(whatsapp_phone, ''), '[^0-9]', '', 'g') = %s
+                       OR regexp_replace(COALESCE(whatsapp_user, ''), '[^0-9]', '', 'g') = %s)
+                     AND passenger_name IS NOT NULL AND passenger_name <> ''
+                   UNION ALL
+                   SELECT passenger_name
+                   FROM livi_whatsapp_quotes
+                   WHERE (regexp_replace(COALESCE(whatsapp_phone, ''), '[^0-9]', '', 'g') = %s
+                       OR regexp_replace(COALESCE(whatsapp_user, ''), '[^0-9]', '', 'g') = %s)
+                     AND passenger_name IS NOT NULL AND passenger_name <> ''
+                   ORDER BY passenger_name NULLS LAST LIMIT 1""",
+                (phone_digits,) * 6,
+            )
+            row = cur.fetchone()
+            return str(row.get("passenger_name") or "").strip() if row else ""
+    except Exception:
+        log.exception("[PASSENGER NAME] no se pudo recuperar nombre del pasajero")
+        return ""
+
+
+def store_route_distance(trip_id, origin: str, destination: str, user_id: str | None = None) -> None:
+    """Guarda la distancia real por calle del viaje y, si corresponde, la cuenta del pasajero."""
+    from app.integrations.google_maps import route_distance_km as _route_km
+    try:
+        distance = _route_km(origin, destination)
+    except Exception:
+        log.exception("[TRIP DISTANCE] no se pudo calcular la distancia trip_id=%s", trip_id)
+        distance = None
+    try:
+        with get_cursor() as cur:
+            cur.execute(
+                "UPDATE livi_trips SET route_distance_km = %s, user_id = COALESCE(%s, user_id) WHERE id = %s",
+                (distance, user_id, trip_id),
+            )
+    except Exception:
+        log.exception("[TRIP DISTANCE] no se pudo guardar la distancia trip_id=%s", trip_id)
+
+
 def _format_quote_message(options: list[dict]) -> str:
     """Presenta las dos alternativas con su forma de pago explícita."""
     lines = ["Estas son las opciones para tu viaje:"]
@@ -884,36 +936,7 @@ async def conversation_init(request: Request):
         sorted(str(k) for k in (body.get("data", {}) or {}).keys() if "phone" in str(k).lower() or "user" in str(k).lower() or "caller" in str(k).lower()),
         _diag_identity(caller_phone),
     )
-    saved_name = ""
-    if caller_phone:
-        try:
-            with get_cursor() as cur:
-                phone_digits = re.sub(r"\D", "", caller_phone or whatsapp_user)
-                cur.execute(
-                    """SELECT TRIM(CONCAT_WS(' ', first_name, NULLIF(last_name, '-'))) AS passenger_name
-                       FROM livre_crm_passengers
-                       WHERE regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') = %s
-                          OR regexp_replace(COALESCE(whatsapp_user, ''), '[^0-9]', '', 'g') = %s
-                       UNION ALL
-                       SELECT passenger_name
-                       FROM livi_trips
-                       WHERE (regexp_replace(COALESCE(whatsapp_phone, ''), '[^0-9]', '', 'g') = %s
-                           OR regexp_replace(COALESCE(whatsapp_user, ''), '[^0-9]', '', 'g') = %s)
-                         AND passenger_name IS NOT NULL AND passenger_name <> ''
-                       UNION ALL
-                       SELECT passenger_name
-                       FROM livi_whatsapp_quotes
-                       WHERE (regexp_replace(COALESCE(whatsapp_phone, ''), '[^0-9]', '', 'g') = %s
-                           OR regexp_replace(COALESCE(whatsapp_user, ''), '[^0-9]', '', 'g') = %s)
-                         AND passenger_name IS NOT NULL AND passenger_name <> ''
-                       ORDER BY passenger_name NULLS LAST LIMIT 1""",
-                    (phone_digits, phone_digits, phone_digits, phone_digits, phone_digits, phone_digits),
-                )
-                row = cur.fetchone()
-                if row:
-                    saved_name = str(row.get("passenger_name") or "").strip()
-        except Exception:
-            log.exception("[ELEVEN INIT] no se pudo recuperar nombre del pasajero")
+    saved_name = _saved_passenger_name(caller_phone, whatsapp_user) if caller_phone else ""
     log.info(
         "[ELEVEN INIT RESULT] identity_fp=%s saved_name=%r conversation_id=%s",
         _diag_identity(whatsapp_user), saved_name, conversation_id or "missing",
@@ -1371,6 +1394,8 @@ async def elevenlabs_trip(request: Request):
             parameters.get("passenger_name") or body.get("passenger_name") or data.get("passenger_name") or ""
         ).strip()[:160]
     if not passenger_name:
+        passenger_name = _saved_passenger_name(whatsapp_phone, whatsapp_user)
+    if not passenger_name:
         return {"result": "Necesito el nombre del pasajero para registrar el viaje. ¿A nombre de quién lo registramos?"}
     service_type_id = resolve_service_type_id(
         service_type_id,
@@ -1517,6 +1542,7 @@ async def elevenlabs_trip(request: Request):
 
     # El viaje ya existe: las operaciones secundarias no deben convertir una
     # reserva válida en un error ni hacer que ElevenLabs reinicie el flujo.
+    store_route_distance(trip_id, origen, destino)
     try:
         _upsert_crm_passenger(passenger_name, whatsapp_phone, whatsapp_user)
     except Exception as e:

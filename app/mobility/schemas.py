@@ -106,6 +106,7 @@ class PassengerTrackingTrip(PublicTrip):
 class DriverTrip(PublicTrip):
     """Viaje asignado al conductor autenticado."""
     origin_latitude: float | None = None
+    route_distance_km: float | None = None
     origin_longitude: float | None = None
     destination_latitude: float | None = None
     destination_longitude: float | None = None
@@ -142,6 +143,7 @@ class DriverHistoryItem(BaseModel):
     origen_longitude: float | None = None
     destino_latitude: float | None = None
     destino_longitude: float | None = None
+    route_distance_km: float | None = None
 
 
 class DriverHistoryResponse(BaseModel):
