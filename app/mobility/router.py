@@ -49,7 +49,7 @@ from app.mobility.schemas import (
     TripRequestResponse,
 )
 from app.mobility.status import can_transition, is_terminal
-from app.voice.elevenlabs_trip import _save_trip, send_tracking_message
+from app.voice.elevenlabs_trip import _save_trip, send_tracking_message, store_route_distance
 
 
 def should_send_tracking_message(previous_status: str | None, new_status: str) -> bool:
@@ -318,6 +318,20 @@ def request_trip(payload: TripRequest, request: Request, cur=Depends(get_cursor_
         raise HTTPException(status_code=400, detail="Identificador de pasajero es obligatorio")
     # La app de pasajeros con sesión identifica al pasajero por su teléfono:
     # no puede tener dos viajes abiertos (igual que por WhatsApp).
+    # Pasajero con cuenta: se controla por su cuenta (sirve para Google, Apple o email).
+    passenger_account_id = (user or {}).get("id") if (payload.source or "") == "passenger" else None
+    if passenger_account_id:
+        from app.voice.elevenlabs_trip import OPEN_TRIP_STATUSES
+        cur.execute(
+            "SELECT origen, destino, status FROM livi_trips WHERE user_id = %s AND status IN %s ORDER BY created_at DESC LIMIT 1",
+            (passenger_account_id, OPEN_TRIP_STATUSES),
+        )
+        open_trip = cur.fetchone()
+        if open_trip:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Ya tenés un viaje abierto ({open_trip['origen']} → {open_trip['destino']}). Terminálo o cancelalo antes de pedir otro.",
+            )
     if (payload.source or "") == "passenger" and passenger_identity not in {"web", "web-test"}:
         from app.voice.elevenlabs_trip import _get_open_trip_for_passenger
         open_trip = _get_open_trip_for_passenger(passenger_identity, "")
@@ -354,6 +368,7 @@ def request_trip(payload: TripRequest, request: Request, cur=Depends(get_cursor_
     except Exception as exc:
         log.exception("[TRIP REQUEST] Error creando viaje desde dashboard")
         raise HTTPException(status_code=500, detail=f"No se pudo registrar el viaje: {type(exc).__name__}: {str(exc)[:240]}") from exc
+    store_route_distance(trip_id, origin, destination, passenger_account_id)
     passenger_url = os.getenv("PASSENGER_APP_URL", "https://livre-pasajeros-production.up.railway.app")
     tracking_url = f"{passenger_url.rstrip('/')}?token={quote(tracking_token)}"
     return TripRequestResponse(
@@ -685,6 +700,7 @@ def _driver_trip_or_404(cur, trip_id: int, user: dict, include_terminal: bool = 
                t.tracking_driver_name, t.tracking_plate,
                t.tracking_vehicle_model, t.tracking_vehicle_color,
                t.origen_latitude, t.origen_longitude, t.destino_latitude, t.destino_longitude,
+               t.route_distance_km,
                t.tracking_latitude, t.tracking_longitude,
                t.tracking_location_updated_at,
                COALESCE(t.service_type_id, NULL)::integer AS service_type_id,
@@ -764,6 +780,7 @@ def _driver_trip(trip) -> DriverTrip:
         longitude=trip["tracking_longitude"],
         location_updated_at=trip["tracking_location_updated_at"],
         origin_latitude=trip.get("origen_latitude"),
+        route_distance_km=trip.get("route_distance_km"),
         origin_longitude=trip.get("origen_longitude"),
         destination_latitude=trip.get("destino_latitude"),
         destination_longitude=trip.get("destino_longitude"),
@@ -817,7 +834,8 @@ def _history_response(cur, user_id: str, date_from: date, date_to: date) -> dict
                t.final_fare,
                CASE WHEN t.final_fare IS NOT NULL THEN 'commercial' ELSE t.fare_source END AS fare_source,
                NULLIF(t.passenger_name, '') AS passenger_name,
-               t.origen_latitude, t.origen_longitude, t.destino_latitude, t.destino_longitude
+               t.origen_latitude, t.origen_longitude, t.destino_latitude, t.destino_longitude,
+               t.route_distance_km
         FROM livi_trips t
         WHERE t.assigned_driver_user_id = %s
           AND t.status = 'completed'
@@ -859,6 +877,7 @@ def _history_response(cur, user_id: str, date_from: date, date_to: date) -> dict
                 "passenger_name": row.get("passenger_name"),
                 "origen_latitude": row.get("origen_latitude"), "origen_longitude": row.get("origen_longitude"),
                 "destino_latitude": row.get("destino_latitude"), "destino_longitude": row.get("destino_longitude"),
+                "route_distance_km": row.get("route_distance_km"),
             }
             for row in items
         ],
