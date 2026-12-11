@@ -47,7 +47,7 @@ from app.integrations.historical_quote import (
     historical_options,
 )
 
-log = logging.getLogger(__name__)
+log = logging.getLogger("uvicorn.error")
 
 
 def _diag_identity(value: object) -> str:
@@ -954,8 +954,18 @@ async def conversation_init(request: Request):
     open_trip = None
     try:
         open_trip = _get_open_trip_for_passenger(whatsapp_user, caller_phone)
+        if not open_trip and conversation_id:
+            # Respaldo: identidad guardada para esta conversación.
+            saved_user, saved_phone = _get_saved_identity(conversation_id)
+            for candidate in (saved_user, saved_phone):
+                if candidate and not open_trip:
+                    open_trip = _get_open_trip_for_passenger(candidate, "")
     except Exception:
         log.exception("[ELEVEN INIT] no se pudo revisar el viaje abierto")
+    log.warning(
+        "[ELEVEN INIT OPEN] identity_fp=%s open_trip=%s status=%s",
+        _diag_identity(whatsapp_user), (open_trip or {}).get("id", "none"), (open_trip or {}).get("status", "none"),
+    )
     greeting = f"Hola, {saved_name}. " if saved_name else "¡Hola! Soy LIVI, tu asistente de Viaja Livre. "
     if open_trip:
         status_text = {
