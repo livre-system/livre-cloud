@@ -87,10 +87,11 @@ def test_save_trip_binds_all_insert_columns(monkeypatch):
     assert cursor.params[:8] == ("conv-1", "Origen", "Destino", -38.7, -62.2, -38.71, -62.21, "5492915650870")
     assert cursor.params[8] == ""
     assert isinstance(cursor.params[10], str)
-    assert cursor.params[-11] == "real"
-    assert cursor.params[-10] == "panel"
-    assert cursor.params[-9] == "searching"
-    assert cursor.params[-8] is None
+    # Posiciones contadas desde el final del INSERT: activity_type, source, status, scheduled_at.
+    assert cursor.params[-13] == "real"
+    assert cursor.params[-12] == "panel"
+    assert cursor.params[-11] == "searching"
+    assert cursor.params[-10] is None
     assert "scheduled_at" in cursor.query
 
 
@@ -110,9 +111,10 @@ def test_save_trip_binds_scheduled_state_and_time(monkeypatch):
         coordinates={"origin_latitude": -38.7, "origin_longitude": -62.2, "destination_latitude": -38.71, "destination_longitude": -62.21},
     )
 
-    assert cursor.params[-10] == "whatsapp"
-    assert cursor.params[-9] == "scheduled"
-    assert cursor.params[-8] == scheduled_at
+    # Posiciones contadas desde el final del INSERT: source, status, scheduled_at.
+    assert cursor.params[-12] == "whatsapp"
+    assert cursor.params[-11] == "scheduled"
+    assert cursor.params[-10] == scheduled_at
 
 
 def test_format_quote_message_numbers_options_and_uses_lines():
