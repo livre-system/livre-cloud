@@ -525,7 +525,7 @@ def _trip_distribution(cur):
         """
         WITH days AS (
             SELECT generate_series(
-                CURRENT_DATE - INTERVAL '14 days', CURRENT_DATE, INTERVAL '1 day'
+                (NOW() AT TIME ZONE 'America/Argentina/Buenos_Aires')::date - INTERVAL '14 days', (NOW() AT TIME ZONE 'America/Argentina/Buenos_Aires')::date, INTERVAL '1 day'
             )::date AS bucket
         )
         SELECT to_char(days.bucket, 'YYYY-MM-DD') AS label,
@@ -1159,7 +1159,7 @@ def run_autonomy_audit(user: dict = Depends(_require_crm_operator), cur=Depends(
     policy = cur.fetchone()
     if not policy or not policy["enabled"]:
         raise HTTPException(status_code=409, detail="Política de autonomía deshabilitada")
-    cur.execute("""SELECT COUNT(*) AS total FROM livi_autonomy_runs WHERE policy_key=%s AND created_at >= CURRENT_DATE""", (key,))
+    cur.execute("""SELECT COUNT(*) AS total FROM livi_autonomy_runs WHERE policy_key=%s AND created_at >= (NOW() AT TIME ZONE 'America/Argentina/Buenos_Aires')::date""", (key,))
     if cur.fetchone()["total"] >= policy["max_daily_runs"]:
         raise HTTPException(status_code=429, detail="Límite diario de autonomía alcanzado")
     cur.execute("""SELECT issue, COUNT(*)::int AS total FROM (
