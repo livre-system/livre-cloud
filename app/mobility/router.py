@@ -24,6 +24,7 @@ from app.core.operational_events import record_trip_event
 from app.integrations.google_maps import GeocodingError, geocode_address, route_distance_km, route_geometry
 from app.integrations.historical_quote import FARE_SOURCE_COMMERCIAL, commercial_fare, historical_options
 from app.memory.structured_ingestion import schedule_audio_transcription, schedule_conversation_message
+from app.mobility.address import short_address
 from app.mobility.coordinates import resolve_trip_coordinates
 from app.mobility.schemas import (
     CancelTripRequest,
@@ -315,6 +316,16 @@ def request_trip(payload: TripRequest, request: Request, cur=Depends(get_cursor_
     if not passenger_identity:
         log.error("[TRIP REQUEST] Intento de creación sin identificador de pasajero")
         raise HTTPException(status_code=400, detail="Identificador de pasajero es obligatorio")
+    # La app de pasajeros con sesión identifica al pasajero por su teléfono:
+    # no puede tener dos viajes abiertos (igual que por WhatsApp).
+    if (payload.source or "") == "passenger" and passenger_identity not in {"web", "web-test"}:
+        from app.voice.elevenlabs_trip import _get_open_trip_for_passenger
+        open_trip = _get_open_trip_for_passenger(passenger_identity, "")
+        if open_trip:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Ya tenés un viaje abierto ({open_trip['origen']} → {open_trip['destino']}). Terminálo o cancelalo antes de pedir otro.",
+            )
 
     try:
         trip_id, tracking_token = _save_trip(
@@ -837,7 +848,7 @@ def _history_response(cur, user_id: str, date_from: date, date_to: date) -> dict
         "commission": commission,
         "items": [
             {
-                "id": row["id"], "origin": row["origen"], "destination": row["destino"],
+                "id": row["id"], "origin": short_address(row["origen"]), "destination": short_address(row["destino"]),
                 "status": row["status"], "completed_at": row["completed_at"],
                 "fare": row["fare"], "driver_fare": _driver_fare(row),
                 "service_type_id": row["service_type_id"],
