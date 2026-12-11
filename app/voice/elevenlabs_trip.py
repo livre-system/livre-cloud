@@ -868,7 +868,10 @@ def store_route_distance(trip_id, origin: str, destination: str, user_id: str | 
     """Guarda la distancia real por calle del viaje y, si corresponde, la cuenta del pasajero."""
     from app.integrations.google_maps import route_distance_km as _route_km
     try:
-        distance = _route_km(origin, destination)
+        # Acepta direcciones en texto o coordenadas ya verificadas.
+        origin_point = origin if isinstance(origin, dict) else geocode_address(str(origin))
+        destination_point = destination if isinstance(destination, dict) else geocode_address(str(destination))
+        distance = _route_km(origin_point, destination_point)
     except Exception:
         log.exception("[TRIP DISTANCE] no se pudo calcular la distancia trip_id=%s", trip_id)
         distance = None
