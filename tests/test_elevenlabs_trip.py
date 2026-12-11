@@ -127,3 +127,25 @@ def test_format_quote_message_numbers_options_and_uses_lines():
         "2. Livre Ahorro: $3308 (Tarjeta/Mercado Pago)\n"
         "Elegí 1 o 2. 🚕"
     )
+
+
+def test_open_trip_lookup_compares_digits_so_plus_prefix_does_not_matter(monkeypatch):
+    cursor = Cursor()
+    monkeypatch.setattr(trip, "get_cursor", lambda: CursorContext(cursor))
+
+    trip._get_open_trip_for_passenger("+5492915650870", "")
+    assert cursor.params[0] == "5492915650870"
+    assert cursor.params[1] == "5492915650870"
+
+    trip._get_open_trip_for_passenger("5492915650870", "")
+    assert cursor.params[0] == "5492915650870"
+
+
+def test_open_trip_lookup_only_counts_statuses_passenger_can_cancel(monkeypatch):
+    cursor = Cursor()
+    monkeypatch.setattr(trip, "get_cursor", lambda: CursorContext(cursor))
+
+    trip._get_open_trip_for_passenger("5492915650870", "")
+    statuses = set(cursor.params[2])
+    assert {"searching", "pending", "scheduled", "assigned", "in_progress"} <= statuses
+    assert not statuses & {"completed", "cancelled", "lost"}
