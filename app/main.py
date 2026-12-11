@@ -53,12 +53,15 @@ async def lifespan(app: FastAPI):
     outbox_task = None
     if os.getenv("OUTBOX_WORKER_ENABLED", "true").lower() == "true":
         outbox_task = asyncio.create_task(_outbox_loop())
+    commission_task = asyncio.create_task(commission_notice_loop())
     try:
         yield
     finally:
         if outbox_task is not None:
             outbox_task.cancel()
             await asyncio.gather(outbox_task, return_exceptions=True)
+        commission_task.cancel()
+        await asyncio.gather(commission_task, return_exceptions=True)
 
 
 async def _outbox_loop():
@@ -72,6 +75,9 @@ async def _outbox_loop():
         except Exception:
             logging.getLogger("uvicorn.error").exception("[OUTBOX TRACE] worker_loop_error")
         await asyncio.sleep(5)
+
+from app.commissions.router import router as driver_commission_router
+from app.commissions.driver_notices import commission_notice_loop
 
 app = FastAPI(title="Livre Cloud", lifespan=lifespan)
 
@@ -122,6 +128,7 @@ app.include_router(elevenlabs_postcall_router)
 app.include_router(elevenlabs_debug_router)
 app.include_router(elevenlabs_trip_router)
 app.include_router(crm_router)
+app.include_router(driver_commission_router)
 app.include_router(mobility_router)
 app.include_router(payments_router)
 app.include_router(whatsapp_payments_router)
