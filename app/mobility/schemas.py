@@ -136,6 +136,11 @@ class DriverHistoryItem(BaseModel):
     discount_amount: float | None = None
     final_fare: float | None = None
     fare_source: str | None = None
+    passenger_name: str | None = None
+    origen_latitude: float | None = None
+    origen_longitude: float | None = None
+    destino_latitude: float | None = None
+    destino_longitude: float | None = None
 
 
 class DriverHistoryResponse(BaseModel):

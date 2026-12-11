@@ -804,7 +804,9 @@ def _history_response(cur, user_id: str, date_from: date, date_to: date) -> dict
                t.service_type_id,
                t.original_fare, t.discount_percentage, t.discount_amount,
                t.final_fare,
-               CASE WHEN t.final_fare IS NOT NULL THEN 'commercial' ELSE t.fare_source END AS fare_source
+               CASE WHEN t.final_fare IS NOT NULL THEN 'commercial' ELSE t.fare_source END AS fare_source,
+               NULLIF(t.passenger_name, '') AS passenger_name,
+               t.origen_latitude, t.origen_longitude, t.destino_latitude, t.destino_longitude
         FROM livi_trips t
         WHERE t.assigned_driver_user_id = %s
           AND t.status = 'completed'
@@ -843,6 +845,9 @@ def _history_response(cur, user_id: str, date_from: date, date_to: date) -> dict
                 "discount_percentage": row["discount_percentage"],
                 "discount_amount": row["discount_amount"],
                 "final_fare": row["final_fare"], "fare_source": row["fare_source"],
+                "passenger_name": row.get("passenger_name"),
+                "origen_latitude": row.get("origen_latitude"), "origen_longitude": row.get("origen_longitude"),
+                "destino_latitude": row.get("destino_latitude"), "destino_longitude": row.get("destino_longitude"),
             }
             for row in items
         ],
