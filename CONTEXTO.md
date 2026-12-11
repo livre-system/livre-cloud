@@ -134,7 +134,7 @@ Railway: proyecto `2b48f541-0813-4f3e-b1f6-ba5d929473d4`, entorno `ef2da46f-8aff
 - Forma de respuesta: lista corta de "hecho" y "falta", sin párrafos largos. Nota corta al final.
 - Horario: en las apps que muestran hora usar siempre America/Argentina/Buenos_Aires.
 - Direcciones en forma corta (calle número, localidad). Sin código postal ni provincia, en todas las apps.
-- Pasajero sin nombre registrado: mostrar "Pasajero libre". El nombre no es obligatorio en el dashboard.
+- Pasajero sin nombre registrado: mostrar "Pasajero Livre". El nombre no es obligatorio en el dashboard.
 - En la app del conductor el viaje recién asignado se muestra como "Viaje nuevo" (no "Viaje recibido").
 - Mergear a main solo con OK explícito del dueño. Las ramas se suben sin mergear.
 
