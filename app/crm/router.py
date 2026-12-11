@@ -1515,7 +1515,8 @@ def _travel_history_page(
                             CASE WHEN t.service_type_id = '1' THEN 'cash' END) AS payment_method,
                    COALESCE(t.payment_provider, p.provider) AS payment_provider,
                    COALESCE(t.paid_at, p.paid_at) AS paid_at,
-                   COALESCE(t.payment_reference, p.external_reference) AS payment_reference
+                   COALESCE(t.payment_reference, p.external_reference) AS payment_reference,
+                   CASE WHEN t.status = 'completed' AND t.service_type_id = '1' THEN EXISTS (SELECT 1 FROM livre_crm_commissions c WHERE c.trip_id = t.id) END AS commission_settled
               {from_sql}{where}
              ORDER BY COALESCE(t.updated_at, t.created_at) DESC, t.id DESC
              LIMIT %s OFFSET %s""",
