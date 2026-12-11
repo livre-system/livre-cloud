@@ -120,7 +120,7 @@ def test_google_route_denied_falls_back_to_osrm(monkeypatch):
         def json(self):
             return {"status": "REQUEST_DENIED"}
 
-    monkeypatch.setattr("httpx.get", lambda *args, **kwargs: Response())
+    monkeypatch.setattr("httpx.post", lambda *args, **kwargs: type("R", (), {"status_code": 403, "json": lambda self: {}})())
     monkeypatch.setattr(
         google_maps,
         "_osrm_route_distance_km",
@@ -160,3 +160,27 @@ def test_tariff_configuration_rejects_invalid_values():
             pass
         else:
             raise AssertionError(f"expected {key} to fail")
+
+
+def test_routes_api_returns_street_distance_in_km(monkeypatch):
+    monkeypatch.setattr(google_maps, "GOOGLE_MAPS_API_KEY", "configured")
+    seen = {}
+
+    class Response:
+        status_code = 200
+
+        def json(self):
+            return {"routes": [{"distanceMeters": 2572}]}
+
+    def fake_post(url, **kwargs):
+        seen["url"] = url
+        seen["headers"] = kwargs["headers"]
+        return Response()
+
+    monkeypatch.setattr("httpx.post", fake_post)
+    assert google_maps.route_distance_km(
+        {"latitude": -38.7196, "longitude": -62.2724},
+        {"latitude": -38.7350, "longitude": -62.2650},
+    ) == 2.572
+    assert seen["url"].endswith("computeRoutes")
+    assert seen["headers"]["X-Goog-FieldMask"] == "routes.distanceMeters"

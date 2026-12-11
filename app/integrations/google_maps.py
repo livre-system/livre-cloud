@@ -6,7 +6,7 @@ from urllib.parse import quote_plus
 
 GOOGLE_MAPS_API_KEY = os.getenv("GOOGLE_MAPS_API_KEY", "")
 GOOGLE_GEOCODING_URL = "https://maps.googleapis.com/maps/api/geocode/json"
-GOOGLE_DISTANCE_MATRIX_URL = "https://maps.googleapis.com/maps/api/distancematrix/json"
+GOOGLE_ROUTES_URL = "https://routes.googleapis.com/directions/v2:computeRoutes"
 OSRM_ROUTE_URL = "https://router.project-osrm.org/route/v1/driving"
 
 
@@ -115,28 +115,33 @@ def geocode_suggestions(address: str) -> list[dict]:
 
 
 def route_distance_km(origin: dict, destination: dict) -> float:
-    """Obtiene distancia vial; usa OSRM si Google rechaza la solicitud."""
+    """Obtiene distancia vial con Routes API; usa OSRM si Google rechaza la solicitud."""
     if not GOOGLE_MAPS_API_KEY:
         raise GeocodingError("GOOGLE_MAPS_API_KEY no configurada")
     try:
         import httpx
 
-        params = {
-            "origins": f"{origin['latitude']},{origin['longitude']}",
-            "destinations": f"{destination['latitude']},{destination['longitude']}",
-            "language": "es",
-            "region": "ar",
-            "key": GOOGLE_MAPS_API_KEY,
+        body = {
+            "origin": {"location": {"latLng": {"latitude": origin["latitude"], "longitude": origin["longitude"]}}},
+            "destination": {"location": {"latLng": {"latitude": destination["latitude"], "longitude": destination["longitude"]}}},
+            "travelMode": "DRIVE",
+            "languageCode": "es-AR",
+            "regionCode": "AR",
         }
-        response = httpx.get(GOOGLE_DISTANCE_MATRIX_URL, params=params, timeout=15)
-        response.raise_for_status()
+        response = httpx.post(
+            GOOGLE_ROUTES_URL,
+            json=body,
+            headers={
+                "X-Goog-Api-Key": GOOGLE_MAPS_API_KEY,
+                "X-Goog-FieldMask": "routes.distanceMeters",
+            },
+            timeout=15,
+        )
+        if response.status_code >= 400:
+            raise GeocodingError(f"error de rutas: HTTP {response.status_code}")
         data = response.json()
-        if data.get("status") != "OK":
-            raise GeocodingError(f"error de rutas: {data.get('status', 'desconocido')}")
-        element = (data.get("rows") or [{}])[0].get("elements", [{}])[0]
-        if element.get("status") != "OK":
-            raise GeocodingError("no se pudo calcular la distancia vial")
-        meters = ((element.get("distance") or {}).get("value"))
+        routes = data.get("routes") or []
+        meters = routes[0].get("distanceMeters") if routes else None
         if not meters or meters <= 0:
             raise GeocodingError("la ruta no contiene una distancia válida")
         return meters / 1000
