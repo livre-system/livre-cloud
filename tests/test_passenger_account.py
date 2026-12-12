@@ -1,0 +1,30 @@
+from datetime import datetime, timedelta, timezone
+
+from app.passenger.router import coupon_error, normalize_coupon_code
+
+
+def test_normalize_coupon_code_trims_and_uppercases():
+    assert normalize_coupon_code("  livre10 ") == "LIVRE10"
+
+
+def test_unknown_or_inactive_coupon_is_rejected():
+    assert coupon_error(None, False)
+    assert coupon_error({"active": False, "used_count": 0, "max_uses": None, "expires_at": None}, False)
+
+
+def test_expired_coupon_is_rejected():
+    past = datetime.now(timezone.utc) - timedelta(days=1)
+    assert coupon_error({"active": True, "used_count": 0, "max_uses": None, "expires_at": past}, False) == "Ese código ya venció"
+
+
+def test_exhausted_coupon_is_rejected():
+    assert coupon_error({"active": True, "used_count": 5, "max_uses": 5, "expires_at": None}, False)
+
+
+def test_already_redeemed_coupon_is_rejected():
+    assert coupon_error({"active": True, "used_count": 0, "max_uses": None, "expires_at": None}, True) == "Ya canjeaste ese código"
+
+
+def test_valid_coupon_passes():
+    future = datetime.now(timezone.utc) + timedelta(days=1)
+    assert coupon_error({"active": True, "used_count": 1, "max_uses": 5, "expires_at": future}, False) is None
