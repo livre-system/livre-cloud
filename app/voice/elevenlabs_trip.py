@@ -1646,10 +1646,9 @@ async def elevenlabs_cancel(request: Request):
     data = body.get("data", {}) or {}
     whatsapp_user = _whatsapp_user(body, parameters, data)
     conversation_id = str(body.get("conversation_id") or parameters.get("conversation_id") or data.get("conversation_id") or body.get("system__conversation_id") or parameters.get("system__conversation_id") or data.get("system__conversation_id") or "").strip()
+    # El motivo es opcional: cancelar en un solo paso. Sin motivo se registra un texto genérico.
     raw_reason = str(body.get("reason") or parameters.get("reason") or data.get("reason") or "").strip()
-    if not raw_reason:
-        return {"result": "Antes de cancelar, preguntale al pasajero por qué quiere cancelar: si el conductor no venía o por un motivo personal. No canceles todavía.", "requires_reason": True}
-    reason = raw_reason[:500]
+    reason = (raw_reason or "Cancelado por el pasajero por WhatsApp")[:500]
     if not whatsapp_user and conversation_id:
         whatsapp_user, _ = _get_saved_identity(conversation_id)
     if not whatsapp_user and conversation_id:
