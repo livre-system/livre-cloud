@@ -24,7 +24,7 @@ router = APIRouter(prefix="/passenger/wallet", tags=["passenger-wallet"])
 MERCADOPAGO_API = "https://api.mercadopago.com"
 PUBLIC_API_URL = os.getenv("PUBLIC_API_URL", "https://livre-cloud-production.up.railway.app").rstrip("/")
 PASSENGER_APP_URL = os.getenv("PASSENGER_APP_URL", "https://livre-pasajeros-production.up.railway.app").rstrip("/")
-MIN_DEPOSIT = Decimal("1000")
+MIN_DEPOSIT = Decimal("1")  # PRUEBA: volver a 1000 después de probar
 MAX_DEPOSIT = Decimal("500000")
 WALLET_REFERENCE_PREFIX = "livre_wallet:"
 
@@ -35,7 +35,7 @@ def validate_deposit_amount(raw) -> Decimal:
     except (InvalidOperation, ValueError) as exc:
         raise HTTPException(status_code=422, detail="El importe no es válido") from exc
     if amount < MIN_DEPOSIT or amount > MAX_DEPOSIT:
-        raise HTTPException(status_code=422, detail="Podés cargar entre $1.000 y $500.000")
+        raise HTTPException(status_code=422, detail="Podés cargar entre $1 y $500.000")
     return amount
 
 

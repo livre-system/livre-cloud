@@ -36,7 +36,7 @@ def test_wallet_deposit_amount_limits():
     from app.passenger.wallet import validate_deposit_amount
     assert validate_deposit_amount(5000) == 5000
     with pytest.raises(HTTPException):
-        validate_deposit_amount(500)
+        validate_deposit_amount(0)
     with pytest.raises(HTTPException):
         validate_deposit_amount(600000)
     with pytest.raises(HTTPException):
