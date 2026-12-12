@@ -265,3 +265,141 @@ def complete_payment(payload: dict):
     if not row:
         raise HTTPException(status_code=404, detail="Pago no encontrado")
     return _complete_payment(row)
+
+
+# --- Tarjetas guardadas del pasajero (app) ---
+# La tarjeta se captura en el formulario de Mercado Pago (token de un solo uso).
+# Acá sólo guardamos el cliente y el id de la tarjeta; nunca número ni CVV.
+
+def _card_public(row: dict) -> dict:
+    return {
+        "id": row["id"],
+        "brand": row.get("brand") or "",
+        "last_four": row.get("last_four") or "",
+        "expiration_month": row.get("expiration_month"),
+        "expiration_year": row.get("expiration_year"),
+        "is_default": bool(row.get("is_default")),
+    }
+
+
+def _mp_customer_for_user(user: dict) -> str:
+    user_id = str(user["id"])
+    with get_cursor() as cur:
+        cur.execute("SELECT mp_customer_id FROM livre_passenger_payment_profiles WHERE user_id = %s", (user_id,))
+        row = cur.fetchone()
+    if row:
+        return row["mp_customer_id"]
+    email = str(user.get("email") or "").strip()
+    if "@" not in email:
+        raise HTTPException(status_code=422, detail="Tu cuenta necesita un correo para guardar tarjetas")
+    try:
+        response = httpx.post(
+            f"{MERCADOPAGO_API}/v1/customers",
+            headers=_provider_headers(),
+            json={"email": email, "description": f"livre_user:{user_id}"},
+            timeout=20.0,
+        )
+        response.raise_for_status()
+        customer_id = str(response.json()["id"])
+    except (httpx.HTTPError, ValueError, KeyError) as exc:
+        log.warning("[SAVED CARDS] no se pudo crear cliente mp user=%s err=%s", user_id, exc)
+        raise HTTPException(status_code=502, detail="Mercado Pago no pudo preparar tu cuenta de pago") from exc
+    with get_cursor() as cur:
+        cur.execute(
+            """INSERT INTO livre_passenger_payment_profiles (user_id, mp_customer_id)
+               VALUES (%s, %s) ON CONFLICT (user_id) DO NOTHING""",
+            (user_id, customer_id),
+        )
+        cur.execute("SELECT mp_customer_id FROM livre_passenger_payment_profiles WHERE user_id = %s", (user_id,))
+        return cur.fetchone()["mp_customer_id"]
+
+
+@router.get("/passenger/cards")
+def list_passenger_cards(user: dict = Depends(require_auth)):
+    with get_cursor() as cur:
+        cur.execute(
+            """SELECT * FROM livre_passenger_saved_cards
+               WHERE user_id = %s AND deleted_at IS NULL
+               ORDER BY is_default DESC, created_at DESC""",
+            (str(user["id"]),),
+        )
+        rows = cur.fetchall()
+    return {"cards": [_card_public(row) for row in rows]}
+
+
+@router.post("/passenger/cards")
+def add_passenger_card(payload: dict, user: dict = Depends(require_auth)):
+    """Vincula una tarjeta usando el token que devuelve el formulario de Mercado Pago."""
+    token = str(payload.get("token") or "").strip()
+    if not token:
+        raise HTTPException(status_code=422, detail="Falta el token de la tarjeta")
+    _access_token()
+    customer_id = _mp_customer_for_user(user)
+    try:
+        response = httpx.post(
+            f"{MERCADOPAGO_API}/v1/customers/{customer_id}/cards",
+            headers=_provider_headers(),
+            json={"token": token},
+            timeout=20.0,
+        )
+        response.raise_for_status()
+        card = response.json()
+    except httpx.HTTPStatusError as exc:
+        log.warning("[SAVED CARDS] mp rechazó la tarjeta user=%s status=%s", user["id"], exc.response.status_code)
+        raise HTTPException(status_code=422, detail="Mercado Pago no pudo guardar la tarjeta. Probá con otra.") from exc
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(status_code=502, detail="Mercado Pago no respondió. Probá de nuevo.") from exc
+
+    user_id = str(user["id"])
+    mp_card_id = str(card.get("id") or "")
+    if not mp_card_id:
+        raise HTTPException(status_code=502, detail="Mercado Pago no devolvió la tarjeta")
+    with get_cursor() as cur:
+        cur.execute("SELECT COUNT(*) AS total FROM livre_passenger_saved_cards WHERE user_id = %s AND deleted_at IS NULL", (user_id,))
+        is_first = cur.fetchone()["total"] == 0
+        cur.execute(
+            """INSERT INTO livre_passenger_saved_cards
+               (user_id, mp_card_id, brand, last_four, expiration_month, expiration_year, cardholder_name, is_default)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+               ON CONFLICT (user_id, mp_card_id) DO UPDATE SET deleted_at = NULL
+               RETURNING *""",
+            (
+                user_id,
+                mp_card_id,
+                (card.get("payment_method") or {}).get("id") or card.get("issuer", {}).get("name") or "",
+                str(card.get("last_four_digits") or ""),
+                card.get("expiration_month"),
+                card.get("expiration_year"),
+                ((card.get("cardholder") or {}).get("name") or "")[:120],
+                is_first,
+            ),
+        )
+        row = cur.fetchone()
+    return _card_public(row)
+
+
+@router.delete("/passenger/cards/{card_id}")
+def remove_passenger_card(card_id: int, user: dict = Depends(require_auth)):
+    with get_cursor() as cur:
+        cur.execute(
+            """UPDATE livre_passenger_saved_cards SET deleted_at = NOW(), is_default = FALSE
+               WHERE id = %s AND user_id = %s AND deleted_at IS NULL RETURNING mp_card_id""",
+            (card_id, str(user["id"])),
+        )
+        row = cur.fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Tarjeta no encontrada")
+    customer = None
+    with get_cursor() as cur:
+        cur.execute("SELECT mp_customer_id FROM livre_passenger_payment_profiles WHERE user_id = %s", (str(user["id"]),))
+        customer = cur.fetchone()
+    if customer:
+        try:
+            httpx.delete(
+                f"{MERCADOPAGO_API}/v1/customers/{customer['mp_customer_id']}/cards/{row['mp_card_id']}",
+                headers=_provider_headers(),
+                timeout=20.0,
+            )
+        except httpx.HTTPError as exc:
+            log.warning("[SAVED CARDS] no se pudo borrar en mp card=%s err=%s", card_id, exc)
+    return {"deleted": True}
