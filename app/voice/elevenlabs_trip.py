@@ -1747,7 +1747,18 @@ def _get_chat_eligible_trip(whatsapp_user: str, whatsapp_phone: str) -> dict | N
 async def elevenlabs_passenger_message(request: Request):
     """Tool de WhatsApp: guarda el mensaje del pasajero en el chat del viaje para el conductor."""
     try:
-        body = await request.json()
+        raw_body = await request.body()
+        signature = request.headers.get("elevenlabs-signature", "")
+        tool_secret = os.getenv("ELEVENLABS_CANCEL_TOOL_SECRET", "")
+        tool_ok = bool(tool_secret) and hmac.compare_digest(
+            request.headers.get("x-livre-tool-secret", ""), tool_secret
+        )
+        sig_ok = bool(ELEVENLABS_WEBHOOK_SECRET) and _verify_elevenlabs_signature(raw_body, signature)
+        if not (tool_ok or sig_ok):
+            raise HTTPException(status_code=401, detail="Firma de ElevenLabs inválida")
+        body = json.loads(raw_body.decode("utf-8"))
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=400, detail="JSON inválido") from exc
 
