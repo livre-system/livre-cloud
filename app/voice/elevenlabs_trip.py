@@ -35,7 +35,7 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 import httpx
-from fastapi import APIRouter, Request, HTTPException, Header
+from fastapi import APIRouter, BackgroundTasks, Request, HTTPException, Header
 from app.core.database import get_cursor
 from app.core.operational_events import record_trip_event
 from app.mobility.coordinates import resolve_trip_coordinates
@@ -900,7 +900,7 @@ def _format_quote_message(options: list[dict]) -> str:
 
 @router.post("/initiation")
 @router.post("/conversation-init")
-async def conversation_init(request: Request):
+async def conversation_init(request: Request, background: BackgroundTasks):
     """Returns safe initiation data for inbound WhatsApp conversations."""
     try:
         body = await request.json()
@@ -944,7 +944,8 @@ async def conversation_init(request: Request):
         "[ELEVEN INIT RESULT] identity_fp=%s saved_name=%r conversation_id=%s",
         _diag_identity(whatsapp_user), saved_name, conversation_id or "missing",
     )
-    _save_conversation_identity(conversation_id, whatsapp_user, caller_phone or whatsapp_user)
+    # Se guarda después de responder: la respuesta de inicio no debe esperar a la base.
+    background.add_task(_save_conversation_identity, conversation_id, whatsapp_user, caller_phone or whatsapp_user)
     log.info(
         "[ELEVEN TRACE] stage=conversation_init caller_fp=%s called_number=%s conversation_id=%s",
         _diag_identity(whatsapp_user), called_number or "missing", conversation_id or "missing",
