@@ -410,6 +410,7 @@ def complete_payment(payload: dict):
 def _card_public(row: dict) -> dict:
     return {
         "id": row["id"],
+        "mp_card_id": row.get("mp_card_id") or "",
         "brand": row.get("brand") or "",
         "last_four": row.get("last_four") or "",
         "expiration_month": row.get("expiration_month"),
@@ -543,3 +544,63 @@ def remove_passenger_card(card_id: int, user: dict = Depends(require_auth)):
         except httpx.HTTPError as exc:
             log.warning("[SAVED CARDS] no se pudo borrar en mp card=%s err=%s", card_id, exc)
     return {"deleted": True}
+
+
+@router.post("/passenger/wallet/charge-card")
+def charge_wallet_with_card(payload: dict, user: dict = Depends(require_auth)):
+    """Carga saldo con una tarjeta guardada. El token lo genera el formulario de Mercado Pago en la app."""
+    from app.passenger.wallet import WALLET_REFERENCE_PREFIX, validate_deposit_amount, credit_deposit
+    amount = validate_deposit_amount(payload.get("amount"))
+    token = str(payload.get("token") or "").strip()
+    if not token:
+        raise HTTPException(status_code=422, detail="Falta confirmar la tarjeta")
+    payment_action_limiter.check(f"pay:{user['id']}")
+    user_id = str(user["id"])
+    access = _access_token()
+    with get_cursor() as cur:
+        cur.execute("SELECT mp_customer_id FROM livre_passenger_payment_profiles WHERE user_id = %s", (user_id,))
+        profile = cur.fetchone()
+        if not profile:
+            raise HTTPException(status_code=409, detail="Primero agregá una tarjeta")
+        reference = f"{WALLET_REFERENCE_PREFIX}{uuid.uuid4()}"
+        cur.execute(
+            "INSERT INTO livre_wallet_deposits (user_id, amount, status, external_reference) VALUES (%s, %s, 'created', %s) RETURNING id",
+            (user_id, amount, reference),
+        )
+        deposit_id = cur.fetchone()["id"]
+    body = {
+        "transaction_amount": float(amount),
+        "token": token,
+        "description": "Saldo Livre",
+        "installments": 1,
+        "payer": {"type": "customer", "id": profile["mp_customer_id"]},
+        "external_reference": reference,
+        "statement_descriptor": "LIVRE",
+        "notification_url": f"{PUBLIC_API_URL}/payments/mercadopago/webhook",
+        "metadata": {"wallet_deposit_id": deposit_id, "user_id": user_id},
+    }
+    try:
+        response = httpx.post(
+            f"{MERCADOPAGO_API}/v1/payments",
+            headers={"Authorization": f"Bearer {access}", "Content-Type": "application/json", "X-Idempotency-Key": reference},
+            json=body,
+            timeout=30.0,
+        )
+        provider = response.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(status_code=502, detail="Mercado Pago no respondió. Probá de nuevo.") from exc
+    status = str(provider.get("status") or "rejected")
+    payment_id = str(provider.get("id") or "")
+    if status == "approved":
+        credit_deposit(reference, "approved", payment_id)
+    else:
+        with get_cursor() as cur:
+            cur.execute(
+                "UPDATE livre_wallet_deposits SET status = %s, provider_payment_id = %s, updated_at = NOW() WHERE id = %s",
+                (status, payment_id, deposit_id),
+            )
+    with get_cursor() as cur:
+        cur.execute("SELECT balance FROM livre_wallet_accounts WHERE user_id = %s", (user_id,))
+        row = cur.fetchone()
+    detail = provider.get("status_detail") or ""
+    return {"status": status, "status_detail": detail, "balance": float(row["balance"]) if row else 0.0}
