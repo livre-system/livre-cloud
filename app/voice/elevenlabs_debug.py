@@ -8,7 +8,7 @@ Este endpoint ahora hace el procesamiento completo: loguea Y guarda en memoria.
 import json
 import logging
 import threading
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from app.memory.repository import (
     user_exists,
     create_user,
@@ -73,6 +73,12 @@ async def post_call_debug(request: Request):
     except Exception as e:
         log.error(f"[ELEVEN POSTCALL] ERROR leyendo body: {e}")
         return {"ok": False}
+
+    # ── Validar firma de ElevenLabs (si el secreto está configurado) ─────────
+    from app.voice.elevenlabs_postcall import _verify_signature as _verify_eleven_sig
+    if not _verify_eleven_sig(raw, request.headers.get("elevenlabs-signature", "")):
+        log.warning("[ELEVEN POSTCALL] firma inválida — rechazado")
+        raise HTTPException(status_code=401, detail="Firma de ElevenLabs inválida")
 
     log.info(f"[ELEVEN POSTCALL] request recibido — {len(raw)} bytes")
     log.info(f"[ELEVEN POSTCALL] content-type={request.headers.get('content-type', 'N/A')}")

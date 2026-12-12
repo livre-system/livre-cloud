@@ -4,6 +4,7 @@ Mercado Pago es un proveedor detrás de Livre Cloud. WhatsApp y el pasajero
 nunca hablan directamente con el proveedor ni reciben credenciales.
 """
 
+import hmac
 import json
 import logging
 import os
@@ -122,9 +123,21 @@ def _complete_payment(row: dict) -> dict:
     return {"trip_id": trip_id, "tracking_url": _tracking_url(tracking_token), "status": "approved"}
 
 
+def _require_bot_auth(request: Request) -> None:
+    """Exige la clave del agente de voz/WhatsApp (activable con BOT_PAYMENT_AUTH=1)."""
+    if os.getenv("BOT_PAYMENT_AUTH", "0").strip() != "1":
+        return
+    tool_secret = os.getenv("ELEVENLABS_CANCEL_TOOL_SECRET", "")
+    provided = request.headers.get("x-livre-tool-secret", "")
+    if not tool_secret or not hmac.compare_digest(provided, tool_secret):
+        raise HTTPException(status_code=401, detail="No autorizado")
+
+
 @router.post("/mercadopago/create")
-def create_mercadopago_link(payload: dict):
+def create_mercadopago_link(payload: dict, request: Request = None):
     """Crea un link de pago para una cotización Ahorro aún no consumida."""
+    if request is not None:
+        _require_bot_auth(request)
     if str(payload.get("service_type_id")) != "2":
         raise HTTPException(status_code=422, detail="Sólo Livre Ahorro requiere pago anticipado")
     quote_id = str(payload.get("quote_id") or "").strip()
@@ -215,9 +228,9 @@ def passenger_payment_link(payload: dict, user: dict = Depends(require_auth)):
 
 
 @whatsapp_router.post("/payment-link")
-def whatsapp_payment_link(payload: dict):
+def whatsapp_payment_link(payload: dict, request: Request):
     """Tool de WhatsApp: devuelve el link para pagar Livre Ahorro."""
-    result = create_mercadopago_link(payload)
+    result = create_mercadopago_link(payload, request)
     return {
         "result": f"Link de pago de Livre Ahorro: {result.get('pay_url') or result['payment_url']}. Una vez aprobado, se confirma el viaje y se entrega el seguimiento.",
         **result,
