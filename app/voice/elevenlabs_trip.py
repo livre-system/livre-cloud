@@ -764,6 +764,8 @@ def _get_latest_active_trip(whatsapp_user: str) -> dict | None:
 
 
 # Estados que el pasajero puede cancelar por WhatsApp: si hay uno de estos, no se abre otro viaje.
+# Un viaje abierto que no se actualizó en este plazo no bloquea un viaje nuevo (quedó colgado).
+OPEN_TRIP_MAX_AGE_HOURS = 12
 OPEN_TRIP_STATUSES = ('pending', 'searching', 'scheduled', 'assigned', 'accepted', 'arriving', 'waiting', 'in_progress', 'conflict')
 
 
@@ -783,10 +785,11 @@ def _get_open_trip_for_passenger(whatsapp_user: str, whatsapp_phone: str) -> dic
             WHERE (regexp_replace(COALESCE(whatsapp_user, ''), '[^0-9]', '', 'g') = %s
                    OR regexp_replace(COALESCE(whatsapp_phone, ''), '[^0-9]', '', 'g') = %s)
               AND status IN %s
+              AND COALESCE(updated_at, created_at) > now() - make_interval(hours => %s)
             ORDER BY created_at DESC
             LIMIT 1;
             """,
-            (digits, digits, OPEN_TRIP_STATUSES),
+            (digits, digits, OPEN_TRIP_STATUSES, OPEN_TRIP_MAX_AGE_HOURS),
         )
         return cur.fetchone()
 
