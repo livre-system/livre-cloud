@@ -1101,6 +1101,18 @@ _CANCEL_RE = re.compile(r"^\s*(no\b|cancel\w*|olvidalo|olvídalo)", re.I)
 
 TRIP_TOOL_SPECS = [
     {
+        "name": "cambiar_disponibilidad_chofer",
+        "description": "Cambia el estado operativo de un chofer: disponible, no disponible o fuera de servicio. Se aplica de inmediato cuando el operador lo pide.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "chofer": {"type": "STRING", "description": "Nombre y/o apellido del chofer"},
+                "estado": {"type": "STRING", "description": "disponible, no disponible o fuera de servicio"},
+            },
+            "required": ["chofer", "estado"],
+        },
+    },
+    {
         "name": "cotizar_viaje",
         "description": "Cotiza un viaje entre dos direcciones de Bahía Blanca con la tarifa vigente. No crea ningún viaje.",
         "parameters": {
@@ -1345,6 +1357,9 @@ def _run_tool_chain(system_prompt: str, chat_messages: list[dict], user_id: str 
     def execute(name: str, args: dict) -> str:
         if name in ("cotizar_viaje", "proponer_viaje", "cancelar_viaje"):
             return _trip_tool(name, args, user_id or "", chat_id)
+        if name == "cambiar_disponibilidad_chofer":
+            from app.chat.admin_lookup import set_driver_availability
+            return set_driver_availability(str(args.get("chofer", "")), str(args.get("estado", "")))
         return execute_tool(name, args)
     from app.llm.tools_loop import run_openai_compatible
     from app.llm.gemini import generate_with_tools, _load_api_keys
