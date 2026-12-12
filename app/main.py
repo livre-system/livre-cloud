@@ -57,6 +57,11 @@ async def lifespan(app: FastAPI):
         register_driver_message_tool()
     except Exception as exc:  # noqa: BLE001
         print(f">>> [DRIVER MSG TOOL] import/err: {type(exc).__name__}", flush=True)
+    try:
+        from app.voice.whatsapp_prompt_patch import patch_whatsapp_prompt
+        patch_whatsapp_prompt()
+    except Exception as exc:  # noqa: BLE001
+        print(f">>> [WA PROMPT] import/err: {type(exc).__name__}", flush=True)
     outbox_task = None
     if os.getenv("OUTBOX_WORKER_ENABLED", "true").lower() == "true":
         outbox_task = asyncio.create_task(_outbox_loop())

@@ -1,0 +1,45 @@
+"""Agrega al prompt del agente de WhatsApp las reglas de viaje abierto y nombre del pasajero.
+
+Con LIVI_PATCH_WHATSAPP_PROMPT=1 agrega (una sola vez, idempotente) un bloque al prompt
+del agente ELEVENLABS_AGENT_ID. Usa las variables dinámicas que devuelve /elevenlabs/initiation.
+"""
+import os
+import httpx
+
+MARKER = "[LIVRE-OPEN-TRIP-RULES]"
+RULES = f"""
+{MARKER}
+Variables de esta conversación: nombre del pasajero = {{{{livre_passenger_name}}}}; viaje abierto = {{{{livre_open_trip_id}}}} (estado: {{{{livre_open_trip_status}}}}).
+- Si el pasajero tiene nombre, saludalo por su nombre. Nunca digas que no sabés cómo se llama si la variable tiene valor.
+- Si livre_open_trip_id NO está vacío, el pasajero ya tiene un viaje abierto: NO le pidas origen ni destino, NO le ofrezcas un viaje nuevo y NO cotices. Decile el estado del viaje y preguntale si quiere avisarle algo al chofer.
+- Cuando el pasajero pida avisar, escribir o decirle algo al chofer (por ejemplo "podés avisarle al chofer que estoy en la esquina"), llamá SIEMPRE a la herramienta send_driver_message con el texto exacto del mensaje, y después confirmale que se envió. No respondas sin llamarla.
+- Si el pasajero escribe algo que no es un viaje ni un mensaje para el chofer, preguntá en qué lo podés ayudar, sin volver a empezar el pedido de viaje.
+[/LIVRE-OPEN-TRIP-RULES]"""
+
+
+def patch_whatsapp_prompt() -> None:
+    if os.getenv("LIVI_PATCH_WHATSAPP_PROMPT") != "1":
+        return
+    key = os.getenv("ELEVENLABS_API_KEY")
+    agent = os.getenv("ELEVENLABS_AGENT_ID")
+    if not key or not agent:
+        print(">>> [WA PROMPT] faltan ELEVENLABS_API_KEY o ELEVENLABS_AGENT_ID", flush=True)
+        return
+    url = f"https://api.elevenlabs.io/v1/convai/agents/{agent}"
+    headers = {"xi-api-key": key, "Content-Type": "application/json"}
+    try:
+        current = httpx.get(url, headers=headers, timeout=15)
+        if current.status_code >= 400:
+            print(f">>> [WA PROMPT] GET {current.status_code}", flush=True)
+            return
+        prompt = current.json()["conversation_config"]["agent"]["prompt"]
+        text = prompt.get("prompt") or ""
+        if MARKER in text:
+            print(">>> [WA PROMPT] ya estaba aplicado", flush=True)
+            return
+        prompt["prompt"] = text.rstrip() + "\n" + RULES
+        resp = httpx.patch(url, headers=headers, json={"conversation_config": {"agent": {"prompt": {"prompt": prompt["prompt"]}}}}, timeout=20)
+        detail = "" if resp.status_code < 400 else " " + resp.text[:300]
+        print(f">>> [WA PROMPT] PATCH {resp.status_code}{detail}", flush=True)
+    except Exception as exc:  # noqa: BLE001
+        print(f">>> [WA PROMPT] error: {type(exc).__name__}", flush=True)
