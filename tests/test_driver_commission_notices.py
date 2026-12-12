@@ -17,8 +17,8 @@ def test_no_period_on_other_days():
 
 
 def test_period_label_and_money_format():
-    assert dn.period_label(date(2026, 12, 1), date(2026, 12, 15)) == "del 1 al 15 de diciembre"
-    assert dn.period_label(date(2026, 11, 16), date(2026, 12, 15)) == "del 16 de noviembre al 15 de diciembre"
+    assert dn.period_label(date(2026, 12, 1), date(2026, 12, 15)) == "1 al 15 de diciembre"
+    assert dn.period_label(date(2026, 11, 16), date(2026, 12, 15)) == "16 de noviembre al 15 de diciembre"
     assert dn._money(Decimal("25000")) == "$25.000"
     assert dn._money(Decimal("3750.4")) == "$3.750"
 
