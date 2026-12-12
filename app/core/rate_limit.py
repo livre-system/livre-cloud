@@ -52,3 +52,6 @@ login_limiter = SlidingWindowLimiter(limit=10, window_seconds=60)
 driver_login_limiter = SlidingWindowLimiter(limit=10, window_seconds=60)
 trip_action_limiter = SlidingWindowLimiter(limit=30, window_seconds=60)
 gps_limiter = SlidingWindowLimiter(limit=120, window_seconds=60)
+
+# Acciones de dinero del pasajero (saldo, pagos, tarjetas): pocas por minuto y por cuenta.
+payment_action_limiter = SlidingWindowLimiter(limit=8, window_seconds=60)
