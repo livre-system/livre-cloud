@@ -52,6 +52,11 @@ async def lifespan(app: FastAPI):
         run_migrations()
     ensure_tables()
     await patch_agent_voice()
+    try:
+        from app.voice.driver_message_tool import register_driver_message_tool
+        register_driver_message_tool()
+    except Exception as exc:  # noqa: BLE001
+        print(f">>> [DRIVER MSG TOOL] import/err: {type(exc).__name__}", flush=True)
     outbox_task = None
     if os.getenv("OUTBOX_WORKER_ENABLED", "true").lower() == "true":
         outbox_task = asyncio.create_task(_outbox_loop())
