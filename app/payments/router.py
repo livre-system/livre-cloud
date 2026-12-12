@@ -273,13 +273,18 @@ def passenger_wallet_pay(payload: dict, user: dict = Depends(require_auth)):
     if not selected:
         raise HTTPException(status_code=409, detail="La cotización no contiene Livre Ahorro")
     price = Decimal(str(selected.get("pricePointToPoint", selected.get("price"))))
+    mode = str(payload.get("mode") or "auto")
 
     with get_cursor() as cur:
         _release_stale_wallet_payments(cur, user_id)
         cur.execute("SELECT balance FROM livre_wallet_accounts WHERE user_id = %s FOR UPDATE", (user_id,))
         account = cur.fetchone()
         balance = Decimal(str(account["balance"])) if account else Decimal("0")
-        applied = min(balance, price)
+        if mode == "auto" and balance < price:
+            # No alcanza el saldo: no se descuenta nada. La app le ofrece pagar o cargar saldo.
+            return {"needs_payment": True, "price": float(price), "wallet_balance": float(balance), "missing": float(price - balance), "quote_id": quote_id}
+        # mode "mp": se paga el viaje entero con Mercado Pago, sin tocar el saldo.
+        applied = Decimal("0") if mode == "mp" else min(balance, price)
         if applied > 0:
             from app.passenger.otp import require_grant as _grant
             _grant(cur, user_id, "wallet_pay")
@@ -336,7 +341,7 @@ def passenger_wallet_pay(payload: dict, user: dict = Depends(require_auth)):
             "UPDATE livi_payments SET provider_preference_id = %s, init_point = %s, provider_response = %s::jsonb WHERE id = %s",
             (provider.get("id"), init_point, json.dumps(provider), payment_id),
         )
-    return {"payment_url": init_point, "preference_id": provider.get("id"), "reference": reference, "wallet_applied": float(applied), "amount_to_pay": float(remainder), "wallet_balance_before": float(balance), "paid_with_wallet": float(applied), "charged_mercadopago": float(remainder)}
+    return {"payment_url": init_point, "preference_id": provider.get("id"), "reference": reference, "wallet_applied": float(applied), "amount_to_pay": float(remainder), "wallet_balance_before": float(balance), "paid_with_wallet": float(applied), "charged_mercadopago": float(remainder), "price": float(price)}
 
 
 @router.post("/mercadopago/webhook")
