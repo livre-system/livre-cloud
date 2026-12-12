@@ -336,7 +336,7 @@ def passenger_wallet_pay(payload: dict, user: dict = Depends(require_auth)):
             "UPDATE livi_payments SET provider_preference_id = %s, init_point = %s, provider_response = %s::jsonb WHERE id = %s",
             (provider.get("id"), init_point, json.dumps(provider), payment_id),
         )
-    return {"payment_url": init_point, "reference": reference, "wallet_applied": float(applied), "amount_to_pay": float(remainder), "paid_with_wallet": float(applied), "charged_mercadopago": float(remainder)}
+    return {"payment_url": init_point, "preference_id": provider.get("id"), "reference": reference, "wallet_applied": float(applied), "amount_to_pay": float(remainder), "wallet_balance_before": float(balance), "paid_with_wallet": float(applied), "charged_mercadopago": float(remainder)}
 
 
 @router.post("/mercadopago/webhook")

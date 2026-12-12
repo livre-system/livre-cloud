@@ -148,4 +148,4 @@ def create_deposit(payload: DepositIn, user: dict = Depends(require_auth)):
             "UPDATE livre_wallet_deposits SET provider_preference_id = %s, payment_url = %s, updated_at = NOW() WHERE id = %s",
             (provider.get("id"), init_point, deposit_id),
         )
-    return {"deposit_id": deposit_id, "amount": float(amount), "payment_url": init_point}
+    return {"deposit_id": deposit_id, "amount": float(amount), "payment_url": init_point, "preference_id": provider.get("id"), "reference": reference}
