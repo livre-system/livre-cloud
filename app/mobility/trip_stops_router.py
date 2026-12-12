@@ -4,6 +4,7 @@ import hmac
 import logging
 import os
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
@@ -12,7 +13,10 @@ from app.core.jwt import require_driver
 from app.crm.router import _tariff_payload
 from app.integrations.google_maps import GeocodingError, geocode_address, route_distance_km
 from app.mobility.router import PUBLIC_TRACKING_TOKEN_TTL_HOURS
-from app.mobility.trip_stops import record_difference, stop_difference
+from app.mobility.trip_stops import mark_stop_charge_paid, record_difference, stop_difference
+
+STOP_CHARGE_REFERENCE_PREFIX = "livre_stop_charge:"
+MERCADOPAGO_API = "https://api.mercadopago.com"
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/mobility/tracking", tags=["trip-stops"])
@@ -94,6 +98,7 @@ def apply_trip_stop(trip_id: int, address: str) -> dict:
         "km_after": round(new_km, 2),
         "difference": str(difference),
         "action": ledger["action"],
+        "charge_id": ledger.get("charge_id"),
     }
 
 
@@ -167,3 +172,55 @@ def driver_trip_stops(trip_id: int, user: dict = Depends(require_driver)):
             (trip_id,),
         )
         return cur.fetchall()
+
+
+def create_stop_charge_payment(charge_id: int, amount: float, passenger_label: str) -> dict:
+    """Crea un link de pago en Mercado Pago para una diferencia de parada pendiente."""
+    token = os.getenv("MERCADOPAGO_ACCESS_TOKEN", "").strip()
+    if not token:
+        raise HTTPException(status_code=503, detail="Mercado Pago todavía no está configurado")
+    public_api = os.getenv("PUBLIC_API_URL", "https://livre-cloud-production.up.railway.app").rstrip("/")
+    passenger_app = os.getenv("PASSENGER_APP_URL", "https://livre-pasajeros-production.up.railway.app").rstrip("/")
+    reference = f"{STOP_CHARGE_REFERENCE_PREFIX}{charge_id}"
+    preference = {
+        "items": [{"title": "Parada adicional Livre", "quantity": 1, "currency_id": "ARS", "unit_price": float(amount)}],
+        "external_reference": reference,
+        "notification_url": f"{public_api}/payments/mercadopago/webhook",
+        "back_urls": {"success": passenger_app, "pending": passenger_app, "failure": passenger_app},
+        "auto_return": "approved",
+        "metadata": {"stop_charge_id": charge_id, "passenger": passenger_label},
+    }
+    try:
+        response = httpx.post(
+            f"{MERCADOPAGO_API}/checkout/preferences",
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            json=preference,
+            timeout=20.0,
+        )
+        response.raise_for_status()
+        provider = response.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(status_code=502, detail="Mercado Pago no pudo crear el pago") from exc
+    init_point = provider.get("init_point")
+    if not init_point:
+        raise HTTPException(status_code=502, detail="Mercado Pago no devolvió un link de pago")
+    return {"charge_id": charge_id, "amount": float(amount), "payment_url": init_point, "reference": reference}
+
+
+@router.post("/{tracking_token}/stops/charges/{charge_id}/pay")
+def pay_trip_stop_charge(tracking_token: str, charge_id: int):
+    """Link de pago para la diferencia de una parada (≥ $50), desde el seguimiento del pasajero."""
+    with get_cursor() as cur:
+        cur.execute(
+            """SELECT l.id, l.amount, l.user_id, l.trip_id
+               FROM livre_trip_balance_ledger l
+               JOIN livi_trips t ON t.id = l.trip_id
+               WHERE l.id = %s AND l.kind = 'stop_charge' AND l.status = 'pending_payment'
+                 AND t.tracking_token = %s
+                 AND t.created_at > NOW() - (%s * INTERVAL '1 hour')""",
+            (charge_id, tracking_token, PUBLIC_TRACKING_TOKEN_TTL_HOURS),
+        )
+        charge = cur.fetchone()
+    if not charge:
+        raise HTTPException(status_code=404, detail="Cobro no encontrado o ya pagado")
+    return create_stop_charge_payment(charge["id"], float(charge["amount"]), str(charge["user_id"] or ""))
