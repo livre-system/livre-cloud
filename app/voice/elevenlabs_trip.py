@@ -977,23 +977,10 @@ async def conversation_init(request: Request, background: BackgroundTasks):
         "[ELEVEN INIT OPEN] identity_fp=%s open_trip=%s status=%s",
         _diag_identity(whatsapp_user), (open_trip or {}).get("id", "none"), (open_trip or {}).get("status", "none"),
     )
+    # El arranque NO afirma nada sobre viajes: el estado real lo consulta el agente
+    # con consultar_viaje_activo. Así no repite un viaje viejo de la conversación anterior.
     greeting = f"Hola, {saved_name}. " if saved_name else "¡Hola! Soy LIVI, tu asistente de Viaja Livre. "
-    if open_trip:
-        status_text = {
-            "assigned": "ya tiene chofer asignado y viene en camino",
-            "accepted": "ya tiene chofer asignado",
-            "arriving": "el chofer ya llegó",
-            "in_progress": "está en curso",
-            "conflict": "tiene un inconveniente",
-        }.get(open_trip.get("status"), "está buscando conductor")
-        first_message = (
-            f"{greeting}Tenés un viaje abierto de {open_trip.get('origen')} a {open_trip.get('destino')}: {status_text}. "
-            "¿Querés que le avise algo al chofer?"
-        )
-    else:
-        first_message = (
-            f"{greeting}¿Desde dónde salís? Escribí la dirección completa en un mensaje 📍"
-        )
+    first_message = f"{greeting}¿En qué te puedo ayudar?"
     return {
         "type": "conversation_initiation_client_data",
         "dynamic_variables": {
@@ -1002,8 +989,9 @@ async def conversation_init(request: Request, background: BackgroundTasks):
             "livre_whatsapp_phone": caller_phone,
             "livre_passenger_name": saved_name,
             "livre_conversation_id": conversation_id,
-            "livre_open_trip_id": str(open_trip.get("id")) if open_trip else "",
-            "livre_open_trip_status": str(open_trip.get("status")) if open_trip else "",
+            # Vacías a propósito: el prompt las menciona, pero ya no se usan para afirmar viajes.
+            "livre_open_trip_id": "",
+            "livre_open_trip_status": "",
         },
         "conversation_config_override": {
             "agent": {
