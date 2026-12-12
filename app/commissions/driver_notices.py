@@ -1,11 +1,11 @@
-"""Aviso quincenal de comisión a choferes por WhatsApp (plantilla aprobada por Meta).
+"""Aviso quincenal de comisión a propietarios de vehículos por WhatsApp (plantilla aprobada por Meta).
 
 Período: día 1 informa 16 a fin del mes anterior; día 16 informa 1 al 15 del mes.
 Comisión: 15% del total de viajes Premium completados del chofer.
 Modos (variable DRIVER_COMMISSION_MODE):
   - off   : no envía nada (valor por defecto).
   - test  : envía todos los avisos al número DRIVER_COMMISSION_TEST_RECIPIENT.
-  - live  : envía a cada chofer a su número registrado.
+  - live  : envía a cada propietario a su número registrado.
 Cada envío queda en livre_driver_commission_notices; no se reenvía si ya existe.
 """
 
@@ -72,28 +72,38 @@ def _bounds(start: date, end: date) -> tuple[datetime, datetime]:
     return begin, stop
 
 
-def build_driver_summaries(start: date, end: date) -> list[dict]:
+def build_owner_summaries(start: date, end: date) -> list[dict]:
+    """Comisión por propietario: 15% de los viajes Premium completados de los vehículos de cada propietario.
+
+    El vehículo del viaje es el que tiene asignado el chofer (primero el principal, activo).
+    Si el viaje ya tiene vehículo o propietario cargado, se usa ese.
+    """
     begin, stop = _bounds(start, end)
     with get_cursor() as cur:
         cur.execute(
             """
-            SELECT a.user_id AS driver_user_id,
-                   COALESCE(NULLIF(u.name, ''), NULLIF(u.username, ''), 'Chofer') AS driver_name,
-                   COALESCE(NULLIF(dp.phone_number, ''), NULLIF(d.raw_payload->>'phoneNumber', '')) AS phone_number,
+            SELECT o.id AS owner_id,
+                   TRIM(CONCAT_WS(' ', o.first_name, o.last_name)) AS owner_name,
+                   o.phone AS phone_number,
                    COUNT(*) AS trips,
                    COALESCE(SUM(COALESCE(t.original_fare, t.fare)), 0) AS total
             FROM livi_trips t
-            JOIN livre_driver_accounts a ON a.user_id = t.assigned_driver_user_id
-            JOIN livre_users u ON u.id = a.user_id
-            LEFT JOIN magiis_crm_drivers d ON d.magiis_id = a.magiis_driver_id
-            LEFT JOIN livre_crm_driver_profiles dp ON dp.driver_user_id = a.user_id
+            LEFT JOIN LATERAL (
+                SELECT a.vehicle_id
+                FROM livre_vehicle_driver_assignments a
+                WHERE a.driver_user_id = t.assigned_driver_user_id AND a.active
+                ORDER BY a.is_primary DESC, a.assigned_at DESC
+                LIMIT 1
+            ) pa ON TRUE
+            JOIN livre_crm_vehicles v ON v.id = COALESCE(t.vehicle_id, pa.vehicle_id)
+            JOIN livre_crm_vehicle_owners o ON o.id = COALESCE(t.owner_id, v.owner_id)
             WHERE t.status = 'completed'
               AND t.service_type_id = '1'
               AND COALESCE(t.updated_at, t.created_at) >= %s
               AND COALESCE(t.updated_at, t.created_at) < %s
-            GROUP BY a.user_id, u.name, u.username, dp.phone_number, d.raw_payload
+            GROUP BY o.id, o.first_name, o.last_name, o.phone
             HAVING COUNT(*) > 0
-            ORDER BY driver_name
+            ORDER BY owner_name
             """,
             (begin, stop),
         )
@@ -102,8 +112,9 @@ def build_driver_summaries(start: date, end: date) -> list[dict]:
     for row in rows:
         total = Decimal(str(row["total"]))
         summaries.append({
-            "driver_user_id": row["driver_user_id"],
-            "driver_name": row["driver_name"],
+            # La clave de aviso es el propietario (la tabla la guarda en driver_user_id con este prefijo).
+            "driver_user_id": f"owner:{row['owner_id']}",
+            "driver_name": row["owner_name"] or "Propietario",
             "phone": _normalize_e164(str(row["phone_number"] or "")),
             "trips": int(row["trips"]),
             "total": total,
@@ -176,7 +187,7 @@ def run_period(start: date, end: date, mode: str | None = None, dry_run: bool = 
     """Envía (o simula) los avisos del período. Devuelve un resumen."""
     mode = mode or _mode()
     test_recipient = _normalize_e164(os.getenv("DRIVER_COMMISSION_TEST_RECIPIENT", ""))
-    summaries = build_driver_summaries(start, end)
+    summaries = build_owner_summaries(start, end)
     if only_driver:
         summaries = [x for x in summaries if only_driver.upper() in str(x["driver_name"]).upper()]
     result = {"period_start": str(start), "period_end": str(end), "mode": mode,
