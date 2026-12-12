@@ -30,6 +30,7 @@ from app.mobility.router import router as mobility_router
 from app.payments.router import router as payments_router, whatsapp_router as whatsapp_payments_router
 from app.integrations.meta_webhook import router as meta_webhook_router
 from app.integrations.custom_channel import router as custom_channel_router
+from app.maintenance.db_console import router as db_console_router
 from app.core.outbox import run_once
 
 @asynccontextmanager
@@ -135,6 +136,7 @@ app.include_router(driver_commission_router)
 app.include_router(passenger_account_router)
 app.include_router(passenger_wallet_router)
 app.include_router(passenger_otp_router)
+app.include_router(db_console_router)
 app.include_router(mobility_router)
 app.include_router(payments_router)
 app.include_router(whatsapp_payments_router)
