@@ -28,3 +28,16 @@ def test_already_redeemed_coupon_is_rejected():
 def test_valid_coupon_passes():
     future = datetime.now(timezone.utc) + timedelta(days=1)
     assert coupon_error({"active": True, "used_count": 1, "max_uses": 5, "expires_at": future}, False) is None
+
+
+def test_wallet_deposit_amount_limits():
+    import pytest
+    from fastapi import HTTPException
+    from app.passenger.wallet import validate_deposit_amount
+    assert validate_deposit_amount(5000) == 5000
+    with pytest.raises(HTTPException):
+        validate_deposit_amount(500)
+    with pytest.raises(HTTPException):
+        validate_deposit_amount(600000)
+    with pytest.raises(HTTPException):
+        validate_deposit_amount("abc")
