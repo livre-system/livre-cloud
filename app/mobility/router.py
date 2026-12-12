@@ -2086,3 +2086,28 @@ def driver_update_location(
         (payload.latitude, payload.longitude, trip_id, user["id"]),
     )
     return _driver_trip(_driver_trip_or_404(cur, trip_id, user))
+
+
+@router.get("/driver/tutorial")
+def driver_tutorial_status(cur=Depends(get_cursor_dep), user: dict = Depends(require_driver)):
+    """Indica si el conductor ya vio el tutorial de primer ingreso (guardado en su cuenta)."""
+    cur.execute(
+        "SELECT tutorial_seen_at FROM livre_driver_accounts WHERE user_id = %s AND active = TRUE",
+        (user["id"],),
+    )
+    row = cur.fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Conductor no encontrado")
+    return {"seen": row["tutorial_seen_at"] is not None}
+
+
+@router.post("/driver/tutorial/seen")
+def driver_tutorial_mark_seen(cur=Depends(get_cursor_dep), user: dict = Depends(require_driver)):
+    """Marca el tutorial como visto. Idempotente: conserva la primera fecha."""
+    cur.execute(
+        """UPDATE livre_driver_accounts
+              SET tutorial_seen_at = COALESCE(tutorial_seen_at, NOW())
+            WHERE user_id = %s AND active = TRUE""",
+        (user["id"],),
+    )
+    return {"seen": True}
