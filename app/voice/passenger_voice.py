@@ -56,8 +56,8 @@ TOOLS = [
         "parameters": {
             "type": "object",
             "properties": {
-                "origin": {"type": "string"},
-                "destination": {"type": "string"},
+                "origin": {"type": "string", "description": "Dirección de salida confirmada por el pasajero"},
+                "destination": {"type": "string", "description": "Dirección de destino confirmada por el pasajero"},
                 "service_type_id": {"type": "string", "description": "service_type_id de la opción elegida"},
             },
             "required": ["origin", "destination", "service_type_id"],
