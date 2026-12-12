@@ -1860,6 +1860,8 @@ async def elevenlabs_passenger_message(request: Request):
     if not trip and conversation_id:
         # Respaldo: el viaje quedó ligado a esta conversación de WhatsApp al crearse.
         trip = _get_chat_eligible_trip_by_conversation(conversation_id)
+    log.info("[ELEVEN PASSENGER MSG DIAG] conv_fp=%s identity_found=%s trip_found=%s",
+             _diag_identity(conversation_id), bool(whatsapp_user or whatsapp_phone), bool(trip))
     if not trip:
         return {"result": "Todavía no hay un conductor asignado a tu viaje, así que no puedo enviarle el mensaje. Cuando te confirmen el conductor, podés escribirle."}
 
