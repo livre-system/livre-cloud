@@ -192,6 +192,12 @@ def _tracking_url(token: str | None) -> str | None:
     return f"{TRACKING_BASE_URL}/?token={token}" if token else None
 
 
+def _driver_first_name(name: str | None) -> str | None:
+    """Al pasajero solo se le informa el nombre del conductor, nunca el apellido."""
+    parts = str(name or "").split()
+    return parts[0] if parts else None
+
+
 def resolve_service_type_id(explicit_id: str | None, label: str, selected_fare, options: list[dict] | None) -> str | None:
     """Resuelve la opción sin inventar Ahorro cuando LIVI omite el id."""
     normalized = str(explicit_id or "").strip()
@@ -1117,7 +1123,7 @@ async def elevenlabs_trip_status(request: Request):
     if not trip:
         return {"result": "No encontré un viaje activo para este pasajero."}
 
-    driver = trip.get("tracking_driver_name")
+    driver = _driver_first_name(trip.get("tracking_driver_name"))
     vehicle_parts = [
         trip.get("tracking_vehicle_model"),
         trip.get("tracking_vehicle_color"),
@@ -1136,10 +1142,10 @@ async def elevenlabs_trip_status(request: Request):
 
     if not driver and not vehicle and not plate:
         result = "El viaje está registrado y todavía estamos buscando un conductor."
-        if location_url:
-            result += f" Última ubicación conocida del vehículo: {location_url}"
-        elif tracking_url:
+        if tracking_url:
             result += f" Seguimiento: {tracking_url}"
+        elif location_url:
+            result += f" Última ubicación conocida del vehículo: {location_url}"
         return {
             "result": result,
             "status": trip.get("status"),
@@ -1157,10 +1163,10 @@ async def elevenlabs_trip_status(request: Request):
     if plate:
         assignment.append(f"patente {plate}")
     result = "Ya hay una asignación: " + ", ".join(assignment) + "."
-    if location_url:
-        result += f" Ubicación del vehículo: {location_url}"
-    elif tracking_url:
+    if tracking_url:
         result += f" Seguimiento: {tracking_url}"
+    elif location_url:
+        result += f" Ubicación del vehículo: {location_url}"
     return {
         "result": result,
         "status": trip.get("status"),
@@ -1199,7 +1205,7 @@ def passenger_tracking(tracking_token: str):
     if not trip:
         raise HTTPException(status_code=404, detail="Seguimiento no encontrado")
 
-    driver = trip.get("tracking_driver_name") or None
+    driver = _driver_first_name(trip.get("tracking_driver_name"))
     vehicle_parts = [
         trip.get("tracking_vehicle_model"),
         trip.get("tracking_vehicle_color"),
