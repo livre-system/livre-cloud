@@ -14,7 +14,7 @@ from urllib.parse import quote
 
 import httpx
 import json
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request, Response
 
 from app.core.database import get_cursor_dep
 from app.core.jwt import optional_auth, require_auth, require_driver
@@ -49,7 +49,7 @@ from app.mobility.schemas import (
     TripRequestResponse,
 )
 from app.mobility.status import can_transition, is_terminal
-from app.voice.elevenlabs_trip import _save_trip, send_tracking_message, store_route_distance
+from app.voice.elevenlabs_trip import _save_trip, send_driver_message_to_passenger, send_tracking_message, store_route_distance
 
 
 def should_send_tracking_message(previous_status: str | None, new_status: str) -> bool:
@@ -1267,6 +1267,7 @@ def driver_trip_messages(
 def driver_send_trip_message(
     trip_id: int,
     payload: TripMessageCreate,
+    background: BackgroundTasks,
     cur=Depends(get_cursor_dep),
     user: dict = Depends(require_driver),
 ):
@@ -1293,7 +1294,16 @@ def driver_send_trip_message(
         raise HTTPException(status_code=409, detail="No se pudo registrar el mensaje")
     if inserted:
         schedule_conversation_message(message["id"], message["trip_id"], message["channel"], message["sender_role"], message["body"], message["created_at"])
+        # Si el pasajero escribió por WhatsApp, el mensaje del chofer también le llega ahí.
+        background.add_task(_forward_driver_message_safely, trip_id, message["body"])
     return message
+
+
+def _forward_driver_message_safely(trip_id: int, body: str) -> None:
+    try:
+        send_driver_message_to_passenger(trip_id, body)
+    except Exception:  # noqa: BLE001
+        log.exception("[DRIVER→PASAJERO] fallo trip=%s", trip_id)
 
 
 @router.post("/driver/handie", status_code=201)

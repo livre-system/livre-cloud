@@ -1870,3 +1870,54 @@ async def elevenlabs_passenger_message(request: Request):
         log.warning("[ELEVEN PASSENGER MSG] indexación no disponible: %s", type(exc).__name__)
     log.info("[ELEVEN PASSENGER MSG] stored trip_id=%s message_id=%s", trip["id"], saved["id"])
     return {"result": "Listo, le mandé tu mensaje al conductor.", "trip_id": trip["id"], "message_id": saved["id"]}
+
+
+DRIVER_MESSAGE_TEMPLATE_ENV = "ELEVENLABS_WHATSAPP_DRIVER_MESSAGE_TEMPLATE_NAME"
+
+
+def send_driver_message_to_passenger(trip_id: int, message: str) -> bool:
+    """Reenvía al WhatsApp del pasajero un mensaje escrito por el chofer.
+
+    WhatsApp exige plantilla aprobada para mensajes iniciados por el negocio. La plantilla
+    se configura con ELEVENLABS_WHATSAPP_DRIVER_MESSAGE_TEMPLATE_NAME y tiene un parámetro
+    de texto (el mensaje del chofer). Si no está configurada, el mensaje queda guardado y
+    la función no envía nada.
+    """
+    template_name = os.getenv(DRIVER_MESSAGE_TEMPLATE_ENV, "").strip()
+    api_key = os.getenv("ELEVENLABS_API_KEY")
+    if not template_name or not api_key:
+        log.warning("[DRIVER→PASAJERO] no enviado trip=%s: falta plantilla o API key", trip_id)
+        return False
+    with get_cursor() as cur:
+        cur.execute("SELECT id, whatsapp_user, whatsapp_phone FROM livi_trips WHERE id = %s", (trip_id,))
+        trip = cur.fetchone()
+    if not trip:
+        return False
+    recipient = _resolve_recipient(trip)
+    if not recipient:
+        log.warning("[DRIVER→PASAJERO] no enviado trip=%s: sin destinatario WhatsApp", trip_id)
+        return False
+    # Los parámetros de plantilla no admiten saltos de línea y tienen largo máximo.
+    text = " ".join(str(message or "").split())[:900]
+    if not text:
+        return False
+    payload = {
+        "whatsapp_phone_number_id": ELEVENLABS_WHATSAPP_PHONE_NUMBER_ID,
+        "whatsapp_user_id": recipient,
+        "template_name": template_name,
+        "template_language_code": ELEVENLABS_WHATSAPP_TEMPLATE_LANGUAGE,
+        "template_params": [{"type": "body", "parameters": [{"text": text}]}],
+        "agent_id": ELEVENLABS_AGENT_ID,
+    }
+    response = httpx.post(
+        ELEVENLABS_API_URL,
+        headers={"xi-api-key": api_key, "Content-Type": "application/json"},
+        json=payload,
+        timeout=20.0,
+    )
+    if response.is_error:
+        log.error("[DRIVER→PASAJERO] rechazo trip=%s status=%s body=%s", trip_id, response.status_code, response.text[:300])
+        return False
+    _delete_outbound_conversation((response.json() or {}).get("conversation_id") or "")
+    log.info("[DRIVER→PASAJERO] enviado trip=%s", trip_id)
+    return True
