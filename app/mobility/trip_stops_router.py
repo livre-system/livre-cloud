@@ -4,10 +4,11 @@ import hmac
 import logging
 import os
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from app.core.database import get_cursor
+from app.core.jwt import require_driver
 from app.crm.router import _tariff_payload
 from app.integrations.google_maps import GeocodingError, geocode_address, route_distance_km
 from app.mobility.router import PUBLIC_TRACKING_TOKEN_TTL_HOURS
@@ -146,3 +147,23 @@ async def elevenlabs_passenger_add_stop(request: Request):
     if result["action"] == "credit_wallet":
         return {"result": "Parada agregada. La diferencia a tu favor queda en tu billetera."}
     return {"result": "Parada agregada sin diferencia de precio."}
+
+
+driver_router = APIRouter(prefix="/mobility/driver/trips", tags=["trip-stops-driver"])
+
+
+@driver_router.get("/{trip_id}/stops")
+def driver_trip_stops(trip_id: int, user: dict = Depends(require_driver)):
+    """Paradas del viaje para el chofer asignado, en orden."""
+    with get_cursor() as cur:
+        cur.execute(
+            "SELECT id FROM livi_trips WHERE id = %s AND assigned_driver_user_id = %s",
+            (trip_id, user["id"]),
+        )
+        if not cur.fetchone():
+            raise HTTPException(status_code=404, detail="Viaje no encontrado")
+        cur.execute(
+            "SELECT position, address FROM livre_trip_stops WHERE trip_id = %s ORDER BY position",
+            (trip_id,),
+        )
+        return cur.fetchall()
