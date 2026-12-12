@@ -229,6 +229,9 @@ def mercadopago_webhook(request: Request, payload: dict):
         raise HTTPException(status_code=502, detail="No se pudo verificar el pago en Mercado Pago") from exc
     reference = provider.get("external_reference")
     status = str(provider.get("status") or "unknown")
+    if str(reference or "").startswith("livre_wallet:"):
+        from app.passenger.wallet import credit_deposit
+        return credit_deposit(str(reference), status, provider_payment_id)
     payment_method = str(provider.get("payment_method_id") or "").strip() or None
     payment_type = str(provider.get("payment_type_id") or "").strip() or None
     paid_at = provider.get("date_approved") or provider.get("date_last_updated")
