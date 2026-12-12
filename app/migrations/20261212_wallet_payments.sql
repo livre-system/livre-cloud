@@ -1,0 +1,2 @@
+ALTER TABLE livi_payments ADD COLUMN IF NOT EXISTS wallet_amount NUMERIC(12, 2) NOT NULL DEFAULT 0;
+ALTER TABLE livi_payments ADD COLUMN IF NOT EXISTS wallet_refunded_at TIMESTAMPTZ;
