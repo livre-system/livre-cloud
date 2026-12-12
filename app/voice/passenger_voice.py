@@ -34,7 +34,11 @@ Reglas obligatorias:
 8. Si una herramienta falla, decíselo al pasajero con el mensaje que te devuelve, sin inventar.
 9. Para el saldo usá get_wallet_balance; para el historial, get_trip_history (resumilo, no leas todo).
 10. Para escribirle al conductor usá send_driver_message con el texto que dicte el pasajero; confirmá antes de enviar.
-11. Para cambiar el modo oscuro o claro usá set_theme; para el texto grande usá set_large_text. Podés hacerlo directo cuando el pasajero lo pide."""
+11. Para cambiar el modo oscuro o claro usá set_theme; para el texto grande usá set_large_text. Podés hacerlo directo cuando el pasajero lo pide.
+12. Para lugares guardados usá list_places, add_place y remove_place. Para cupones, list_coupons y redeem_coupon.
+13. Para los avisos usá set_notifications.
+14. Para cerrar sesión (log_out) confirmá antes con el pasajero.
+15. Para cargar saldo o pagar con tarjeta no alcanza con la voz: decile al pasajero que lo haga en la pantalla de Billetera."""
 
 TOOLS = [
     {
@@ -131,6 +135,13 @@ TOOLS = [
             "required": ["enabled"],
         },
     },
+    {"type": "client", "name": "list_places", "description": "Lista los lugares guardados (casa, trabajo, etc.).", "expects_response": True, "parameters": {"type": "object", "properties": {}}},
+    {"type": "client", "name": "add_place", "description": "Guarda un lugar con nombre y dirección.", "expects_response": True, "parameters": {"type": "object", "properties": {"label": {"type": "string", "description": "Nombre del lugar, por ejemplo Casa"}, "address": {"type": "string", "description": "Dirección con número y ciudad"}}, "required": ["label", "address"]}},
+    {"type": "client", "name": "remove_place", "description": "Quita un lugar guardado por su nombre.", "expects_response": True, "parameters": {"type": "object", "properties": {"label": {"type": "string", "description": "Nombre del lugar a quitar"}}, "required": ["label"]}},
+    {"type": "client", "name": "list_coupons", "description": "Lista las promociones disponibles y los cupones canjeados.", "expects_response": True, "parameters": {"type": "object", "properties": {}}},
+    {"type": "client", "name": "redeem_coupon", "description": "Canjea un código de cupón.", "expects_response": True, "parameters": {"type": "object", "properties": {"code": {"type": "string", "description": "Código del cupón"}}, "required": ["code"]}},
+    {"type": "client", "name": "set_notifications", "description": "Activa o desactiva los avisos.", "expects_response": True, "parameters": {"type": "object", "properties": {"enabled": {"type": "boolean", "description": "true para activar, false para desactivar"}}, "required": ["enabled"]}},
+    {"type": "client", "name": "log_out", "description": "Cierra la sesión del pasajero. Usar solo después de que confirmó.", "expects_response": True, "parameters": {"type": "object", "properties": {}}},
 ]
 
 
