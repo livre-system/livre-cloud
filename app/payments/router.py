@@ -16,6 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from app.core.database import get_cursor
 from app.core.jwt import require_auth
+from app.core.rate_limit import payment_action_limiter
 from app.integrations.historical_quote import apply_commercial_discount
 from app.voice.elevenlabs_trip import (
     _get_whatsapp_quote,
@@ -250,6 +251,7 @@ def _release_stale_wallet_payments(cur, user_id: str) -> None:
 
 @router.post("/passenger/wallet-pay")
 def passenger_wallet_pay(payload: dict, user: dict = Depends(require_auth)):
+    payment_action_limiter.check(f"pay:{user['id']}")
     """Livre Ahorro pagado con saldo; lo que falte se cobra con Mercado Pago."""
     origin = str(payload.get("origin") or "").strip()
     destination = str(payload.get("destination") or "").strip()
@@ -455,6 +457,7 @@ def list_passenger_cards(user: dict = Depends(require_auth)):
 
 @router.post("/passenger/cards")
 def add_passenger_card(payload: dict, user: dict = Depends(require_auth)):
+    payment_action_limiter.check(f"pay:{user['id']}")
     """Vincula una tarjeta usando el token que devuelve el formulario de Mercado Pago."""
     token = str(payload.get("token") or "").strip()
     if not token:

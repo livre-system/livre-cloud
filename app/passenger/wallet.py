@@ -15,6 +15,7 @@ from pydantic import BaseModel
 
 from app.core.database import get_cursor
 from app.core.jwt import require_auth
+from app.core.rate_limit import payment_action_limiter
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/passenger/wallet", tags=["passenger-wallet"])
@@ -99,6 +100,7 @@ def get_wallet(user: dict = Depends(require_auth)):
 
 @router.post("/deposits", status_code=201)
 def create_deposit(payload: DepositIn, user: dict = Depends(require_auth)):
+    payment_action_limiter.check(f"pay:{user['id']}")
     amount = validate_deposit_amount(payload.amount)
     token = _access_token()
     user_id = str(user["id"])
