@@ -86,3 +86,36 @@ def record_difference(user_id: str, trip_id: int, difference: Decimal) -> dict:
                 (user_id, trip_id, amount),
             )
     return {"action": action, "amount": str(amount)}
+
+
+def open_stop_debt(user_id: str) -> Decimal:
+    """Suma de deudas por paradas pendientes de descontar (ledger 'stop_debt' abiertas)."""
+    from app.core.database import get_cursor
+
+    with get_cursor() as cur:
+        cur.execute(
+            """SELECT COALESCE(SUM(amount), 0) AS total FROM livre_trip_balance_ledger
+               WHERE user_id = %s AND kind = 'stop_debt' AND status = 'open'""",
+            (user_id,),
+        )
+        row = cur.fetchone()
+    return _q(Decimal(str(row["total"] if row else 0)))
+
+
+def settle_open_stop_debt(user_id: str, next_trip_id: int) -> Decimal:
+    """Marca como descontadas las deudas abiertas en el próximo viaje. Devuelve el monto descontado.
+
+    Debe llamarse dentro del mismo cobro del viaje para no descontar dos veces.
+    """
+    from app.core.database import get_cursor
+
+    with get_cursor() as cur:
+        cur.execute(
+            """UPDATE livre_trip_balance_ledger
+               SET status = 'settled', settled_trip_id = %s, settled_at = NOW()
+               WHERE user_id = %s AND kind = 'stop_debt' AND status = 'open'
+               RETURNING amount""",
+            (next_trip_id, user_id),
+        )
+        rows = cur.fetchall()
+    return _q(sum((Decimal(str(r["amount"])) for r in rows), Decimal("0")))
