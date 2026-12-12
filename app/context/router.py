@@ -14,6 +14,7 @@ from app.core.encryption import decrypt
 from app.context.local_data import get_local_data_context, is_local_data_query
 from app.chat.models import ChatRequest, SynthesizeRequest
 import app.chat.repository as repo
+import os
 import re
 import unicodedata
 
@@ -425,6 +426,20 @@ def synthesize(body: SynthesizeRequest, user: dict = Depends(require_auth)):
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Error interno del servidor")
 
 
+def _generate_voice_reply(messages: list) -> str:
+    """Misma cadena de respaldo que el chat de texto: openai, groq y luego gemini."""
+    from app.llm.factory import get_llm_provider
+    last_error = None
+    for name, key_env in (("openai", "OPENAI_API_KEY"), ("groq", "GROQ_API_KEY"), ("gemini", None)):
+        if key_env and not os.getenv(key_env):
+            continue
+        try:
+            return get_llm_provider(name).generate(messages)
+        except Exception as exc:  # noqa: BLE001
+            last_error = exc
+    raise RuntimeError(f"Ningún proveedor respondió: {last_error}")
+
+
 @router.post("/voice")
 async def voice_chat(
     audio: UploadFile = File(...),
@@ -456,10 +471,9 @@ async def voice_chat(
 
         # 5. Generar respuesta con el proveedor normal (Gemini/Grok)
         system_prompt = _build_system_prompt(user_id=user["id"], query=transcript)
-        llm = get_llm_provider()
         messages = [{"role": "system", "content": system_prompt}]
         messages += [{"role": m["role"], "content": m["content"]} for m in history]
-        reply = llm.generate(messages)
+        reply = _generate_voice_reply(messages)
 
         # 6. Guardar respuesta
         repo.save_message(chat_id, "assistant", reply)
