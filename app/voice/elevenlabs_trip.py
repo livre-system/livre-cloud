@@ -1754,6 +1754,36 @@ def _get_chat_eligible_trip(whatsapp_user: str, whatsapp_phone: str) -> dict | N
         return cur.fetchone()
 
 
+@router.post("/passenger-trip-check")
+async def elevenlabs_passenger_trip_check(request: Request):
+    """Tool de WhatsApp: consulta en la base si el pasajero (por su número) tiene un viaje activo."""
+    raw_body = await request.body()
+    tool_secret = os.getenv("ELEVENLABS_CANCEL_TOOL_SECRET", "")
+    tool_ok = bool(tool_secret) and hmac.compare_digest(
+        request.headers.get("x-livre-tool-secret", ""), tool_secret
+    )
+    if not tool_ok:
+        raise HTTPException(status_code=401, detail="Secreto de herramienta inválido")
+    body = json.loads(raw_body.decode("utf-8") or "{}")
+    parameters = body.get("parameters", {}) or {}
+    phone = re.sub(r"\D", "", str(body.get("whatsapp_phone") or parameters.get("whatsapp_phone") or ""))
+    if not phone:
+        return {"result": "No pude identificar el número del pasajero. Pedile que lo repita."}
+    trip = _get_open_trip_for_passenger("", phone)
+    log.info("[ELEVEN TRIP CHECK] phone_fp=%s open=%s", _diag_identity(phone), bool(trip))
+    if not trip:
+        return {"result": "No tiene ningún viaje activo. Puede pedir un viaje nuevo.", "has_open_trip": False}
+    return {
+        "result": (
+            f"Tiene un viaje activo: {trip.get('origen')} → {trip.get('destino')}. "
+            f"{_trip_status_message(trip)}"
+        ),
+        "has_open_trip": True,
+        "trip_id": trip.get("id"),
+        "status": trip.get("status"),
+    }
+
+
 @router.post("/passenger-message")
 async def elevenlabs_passenger_message(request: Request):
     """Tool de WhatsApp: guarda el mensaje del pasajero en el chat del viaje para el conductor."""

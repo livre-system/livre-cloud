@@ -78,6 +78,8 @@ def register_driver_message_tool() -> None:
                     timeout=15,
                 )
                 print(f">>> [DRIVER MSG TOOL] ya registrada, PATCH tool {upd.status_code}", flush=True)
+                from app.voice.trip_check_tool import register_trip_check_tool
+                register_trip_check_tool()
                 return
         created = httpx.post(
             "https://api.elevenlabs.io/v1/convai/tools",
@@ -99,3 +101,5 @@ def register_driver_message_tool() -> None:
         print(f">>> [DRIVER MSG TOOL] PATCH agente {patched.status_code}{detail}", flush=True)
     except Exception as exc:  # noqa: BLE001
         print(f">>> [DRIVER MSG TOOL] error: {type(exc).__name__}", flush=True)
+    from app.voice.trip_check_tool import register_trip_check_tool
+    register_trip_check_tool()
