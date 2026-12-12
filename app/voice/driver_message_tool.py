@@ -39,18 +39,7 @@ def _tool_payload(base_url: str, secret: str) -> dict:
                         "message": {
                             "type": "string",
                             "description": "Texto exacto del mensaje que el pasajero quiere enviarle al chofer.",
-                        },
-                        # Identidad del pasajero: llega en el cuerpo como variable dinámica de ElevenLabs.
-                        "system__caller_id": {
-                            "type": "string",
-                            "description": "Identidad de WhatsApp del pasajero.",
-                            "dynamic_variable": "system__caller_id",
-                        },
-                        "conversation_id": {
-                            "type": "string",
-                            "description": "ID de la conversación actual.",
-                            "dynamic_variable": "system__conversation_id",
-                        },
+                        }
                     },
                     "required": ["message"],
                 },
