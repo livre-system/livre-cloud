@@ -32,3 +32,41 @@ def test_small_difference_is_carried_not_charged():
 
 def test_no_change_is_none():
     assert ts.settlement_for(Decimal("0")) == "none"
+
+
+def test_settle_open_stop_debt_marks_rows_settled(monkeypatch):
+    from decimal import Decimal
+    import app.mobility.trip_stops as ts
+
+    calls = []
+
+    class Cur:
+        def __init__(self):
+            self._rows = [{"amount": Decimal("30.00")}, {"amount": Decimal("12.50")}]
+
+        def execute(self, sql, params=None):
+            calls.append((" ".join(sql.split()), params))
+
+        def fetchall(self):
+            return self._rows
+
+        def fetchone(self):
+            return {"total": Decimal("42.50")}
+
+    class Ctx:
+        def __enter__(self):
+            return Cur()
+
+        def __exit__(self, *a):
+            return False
+
+    import app.core.database as db
+    monkeypatch.setattr(db, "get_cursor", lambda: Ctx())
+
+    total = ts.settle_open_stop_debt("u1", 77)
+    assert total == Decimal("42.50")
+    sql, params = calls[0]
+    assert "status = 'settled'" in sql and "kind = 'stop_debt'" in sql
+    assert params == (77, "u1")
+
+    assert ts.open_stop_debt("u1") == Decimal("42.50")
