@@ -16,7 +16,12 @@ TOOL_PATH = "/elevenlabs/passenger-message"
 
 
 def _tool_payload(base_url: str, secret: str) -> dict:
-    headers = {"Content-Type": "application/json"}
+    headers = {
+        "Content-Type": "application/json",
+        # Variables de ElevenLabs: identifican al pasajero que escribe por WhatsApp.
+        "x-livre-caller": "{{system__caller_id}}",
+        "x-livre-conversation": "{{system__conversation_id}}",
+    }
     if secret:
         headers["x-livre-tool-secret"] = secret
     return {
@@ -65,7 +70,14 @@ def register_driver_message_tool() -> None:
         for tid in tool_ids:
             t = httpx.get(f"https://api.elevenlabs.io/v1/convai/tools/{tid}", headers=headers, timeout=15)
             if t.status_code < 400 and t.json().get("tool_config", {}).get("name") == TOOL_NAME:
-                print(">>> [DRIVER MSG TOOL] ya registrada, no se crea otra", flush=True)
+                # Ya existe: actualizamos su configuración (headers con identidad del pasajero).
+                upd = httpx.patch(
+                    f"https://api.elevenlabs.io/v1/convai/tools/{tid}",
+                    headers=headers,
+                    json=_tool_payload(base_url, secret),
+                    timeout=15,
+                )
+                print(f">>> [DRIVER MSG TOOL] ya registrada, PATCH tool {upd.status_code}", flush=True)
                 return
         created = httpx.post(
             "https://api.elevenlabs.io/v1/convai/tools",
