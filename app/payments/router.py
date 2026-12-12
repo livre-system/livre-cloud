@@ -384,6 +384,12 @@ def mercadopago_webhook(request: Request, payload: dict):
     if str(reference or "").startswith("livre_wallet:"):
         from app.passenger.wallet import credit_deposit
         return credit_deposit(str(reference), status, provider_payment_id)
+    if str(reference or "").startswith("livre_stop_charge:"):
+        from app.mobility.trip_stops import mark_stop_charge_paid
+        charge_id = int(str(reference).split(":", 1)[1])
+        if status == "approved":
+            mark_stop_charge_paid(charge_id, provider_payment_id)
+        return {"received": True, "stop_charge_id": charge_id, "status": status}
     payment_method = str(provider.get("payment_method_id") or "").strip() or None
     payment_type = str(provider.get("payment_type_id") or "").strip() or None
     paid_at = provider.get("date_approved") or provider.get("date_last_updated")

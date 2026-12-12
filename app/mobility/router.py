@@ -341,6 +341,11 @@ def request_trip(payload: TripRequest, request: Request, cur=Depends(get_cursor_
                 detail=f"Ya tenés un viaje abierto ({open_trip['origen']} → {open_trip['destino']}). Terminálo o cancelalo antes de pedir otro.",
             )
 
+    # Deudas chicas por paradas anteriores (< $50) se suman a este viaje.
+    debt_settled = Decimal("0")
+    if passenger_account_id:
+        from app.mobility.trip_stops import settle_open_stop_debt
+        debt_settled = settle_open_stop_debt(str(passenger_account_id), 0)
     try:
         trip_id, tracking_token = _save_trip(
             conversation_id=conversation_id,
@@ -350,7 +355,7 @@ def request_trip(payload: TripRequest, request: Request, cur=Depends(get_cursor_
             whatsapp_phone="",
             user_id=None,
             service_type_id=str(payload.service_type_id or "2"),
-            fare=payload.fare,
+            fare=float(Decimal(str(payload.fare)) + debt_settled),
             original_fare=payload.fare,
             service_type_name=None,
             activity_type=payload.activity_type,
@@ -366,8 +371,14 @@ def request_trip(payload: TripRequest, request: Request, cur=Depends(get_cursor_
             passenger_name=payload.passenger,
         )
     except Exception as exc:
+        if passenger_account_id and debt_settled > 0:
+            from app.mobility.trip_stops import revert_settled_stop_debt
+            revert_settled_stop_debt(str(passenger_account_id), 0)
         log.exception("[TRIP REQUEST] Error creando viaje desde dashboard")
         raise HTTPException(status_code=500, detail=f"No se pudo registrar el viaje: {type(exc).__name__}: {str(exc)[:240]}") from exc
+    if passenger_account_id and debt_settled > 0:
+        from app.mobility.trip_stops import attach_stop_debt_to_trip
+        attach_stop_debt_to_trip(str(passenger_account_id), trip_id)
     store_route_distance(trip_id, origin, destination, passenger_account_id)
     passenger_url = os.getenv("PASSENGER_APP_URL", "https://livre-pasajeros-production.up.railway.app")
     tracking_url = f"{passenger_url.rstrip('/')}?token={quote(tracking_token)}"

@@ -82,10 +82,41 @@ def record_difference(user_id: str, trip_id: int, difference: Decimal) -> dict:
         else:  # charge_now: el cobro lo hace el flujo de pago; acá queda registrado
             cur.execute(
                 """INSERT INTO livre_trip_balance_ledger (user_id, trip_id, amount, kind, status, reason)
-                   VALUES (%s, %s, %s, 'stop_charge', 'pending_payment', 'Diferencia por parada a cobrar ahora')""",
+                   VALUES (%s, %s, %s, 'stop_charge', 'pending_payment', 'Diferencia por parada a cobrar ahora')
+                   RETURNING id""",
                 (user_id, trip_id, amount),
             )
+            charge_id = cur.fetchone()["id"]
+            return {"action": action, "amount": str(amount), "charge_id": charge_id}
     return {"action": action, "amount": str(amount)}
+
+
+def mark_stop_charge_paid(charge_id: int, provider_payment_id: str) -> bool:
+    """Marca un cobro de parada como pagado. Devuelve True solo la primera vez."""
+    from app.core.database import get_cursor
+
+    with get_cursor() as cur:
+        cur.execute(
+            """UPDATE livre_trip_balance_ledger
+               SET status = 'settled', settled_at = NOW(), reason = %s
+               WHERE id = %s AND kind = 'stop_charge' AND status = 'pending_payment'
+               RETURNING id""",
+            (f"Diferencia por parada cobrada (MP {provider_payment_id})", charge_id),
+        )
+        return cur.fetchone() is not None
+
+
+def revert_settled_stop_debt(user_id: str, next_trip_id: int) -> None:
+    """Deshace el descuento de deudas si la creación del viaje falla."""
+    from app.core.database import get_cursor
+
+    with get_cursor() as cur:
+        cur.execute(
+            """UPDATE livre_trip_balance_ledger
+               SET status = 'open', settled_trip_id = NULL, settled_at = NULL
+               WHERE user_id = %s AND kind = 'stop_debt' AND status = 'settled' AND settled_trip_id = %s""",
+            (user_id, next_trip_id),
+        )
 
 
 def open_stop_debt(user_id: str) -> Decimal:
@@ -119,3 +150,15 @@ def settle_open_stop_debt(user_id: str, next_trip_id: int) -> Decimal:
         )
         rows = cur.fetchall()
     return _q(sum((Decimal(str(r["amount"])) for r in rows), Decimal("0")))
+
+
+def attach_stop_debt_to_trip(user_id: str, trip_id: int) -> None:
+    """Asocia al viaje real las deudas descontadas (se marcaron con trip 0 antes de crearlo)."""
+    from app.core.database import get_cursor
+
+    with get_cursor() as cur:
+        cur.execute(
+            """UPDATE livre_trip_balance_ledger SET settled_trip_id = %s
+               WHERE user_id = %s AND kind = 'stop_debt' AND status = 'settled' AND settled_trip_id = 0""",
+            (trip_id, user_id),
+        )

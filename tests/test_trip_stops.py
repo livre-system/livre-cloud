@@ -70,3 +70,27 @@ def test_settle_open_stop_debt_marks_rows_settled(monkeypatch):
     assert params == (77, "u1")
 
     assert ts.open_stop_debt("u1") == Decimal("42.50")
+
+
+def test_create_stop_charge_payment_returns_mp_link(monkeypatch):
+    import app.mobility.trip_stops_router as sr
+
+    captured = {}
+
+    class Resp:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"init_point": "https://mp.test/pay/abc", "id": "pref"}
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        captured["json"] = json
+        return Resp()
+
+    monkeypatch.setenv("MERCADOPAGO_ACCESS_TOKEN", "t")
+    monkeypatch.setattr(sr.httpx, "post", fake_post)
+    out = sr.create_stop_charge_payment(55, 75.5, "u1")
+    assert out["payment_url"] == "https://mp.test/pay/abc"
+    assert captured["json"]["external_reference"] == "livre_stop_charge:55"
+    assert captured["json"]["items"][0]["unit_price"] == 75.5
