@@ -39,9 +39,13 @@ def _tool_payload(base_url: str, secret: str) -> dict:
                         "message": {
                             "type": "string",
                             "description": "Texto exacto del mensaje que el pasajero quiere enviarle al chofer.",
-                        }
+                        },
+                        "whatsapp_phone": {
+                            "type": "string",
+                            "description": "Número de WhatsApp del pasajero, solo dígitos (variable system__caller_id del prompt).",
+                        },
                     },
-                    "required": ["message"],
+                    "required": ["message", "whatsapp_phone"],
                 },
             },
         }

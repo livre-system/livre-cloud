@@ -1851,7 +1851,8 @@ async def elevenlabs_passenger_message(request: Request):
     log.info("[ELEVEN PASSENGER MSG DIAG] conv_fp=%s identity_found=%s trip_found=%s",
              _diag_identity(conversation_id), bool(whatsapp_user or whatsapp_phone), bool(trip))
     if not trip:
-        return {"result": "Todavía no hay un conductor asignado a tu viaje, así que no puedo enviarle el mensaje. Cuando te confirmen el conductor, podés escribirle."}
+        # No afirmar "no hay chofer": puede ser que el viaje exista y solo no se pudo identificar.
+        return {"result": "No pude encontrar un viaje con chofer asignado para tu número, así que no le envié el mensaje. Si ya tenés chofer, escribime de nuevo y lo vuelvo a revisar."}
 
     with get_cursor() as cur:
         cur.execute(
