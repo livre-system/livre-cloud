@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import uuid
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import httpx
@@ -81,7 +82,8 @@ def _complete_payment(row: dict) -> dict:
     if not selected:
         raise HTTPException(status_code=409, detail="El servicio ya no coincide con la cotización")
     amount = Decimal(str(selected.get("pricePointToPoint", selected.get("price"))))
-    if amount != Decimal(str(row["amount"])):
+    expected = Decimal(str(row["amount"])) + Decimal(str(row.get("wallet_amount") or 0))
+    if amount != expected:
         raise HTTPException(status_code=409, detail="El importe pagado no coincide con la cotización")
 
     financials = apply_commercial_discount(selected)
@@ -213,6 +215,125 @@ def whatsapp_payment_link(payload: dict):
     }
 
 
+def _refund_wallet_part(row: dict) -> None:
+    """Devuelve al saldo lo que se descontó para un pago que no se completó."""
+    if Decimal(str(row.get("wallet_amount") or 0)) <= 0 or row.get("wallet_refunded_at") is not None:
+        return
+    with get_cursor() as cur:
+        cur.execute(
+            "UPDATE livi_payments SET wallet_refunded_at = NOW() WHERE id = %s AND wallet_refunded_at IS NULL RETURNING id, wallet_amount",
+            (row["id"],),
+        )
+        marked = cur.fetchone()
+        if not marked:
+            return
+        cur.execute(
+            """INSERT INTO livre_wallet_accounts (user_id, balance) VALUES (%s, %s)
+               ON CONFLICT (user_id) DO UPDATE SET balance = livre_wallet_accounts.balance + EXCLUDED.balance, updated_at = NOW()""",
+            (row["user_id"], marked["wallet_amount"]),
+        )
+
+
+def _release_stale_wallet_payments(cur, user_id: str) -> None:
+    """Pagos con Mercado Pago que vencieron sin pagarse: devuelve el saldo usado."""
+    cur.execute(
+        """SELECT id, user_id, wallet_amount FROM livi_payments
+           WHERE user_id = %s AND wallet_amount > 0 AND wallet_refunded_at IS NULL
+             AND status = 'created' AND created_at < NOW() - INTERVAL '30 minutes'
+           FOR UPDATE""",
+        (user_id,),
+    )
+    for stale in cur.fetchall():
+        cur.execute("UPDATE livi_payments SET status = 'expired' WHERE id = %s", (stale["id"],))
+        _refund_wallet_part(stale)
+
+
+@router.post("/passenger/wallet-pay")
+def passenger_wallet_pay(payload: dict, user: dict = Depends(require_auth)):
+    """Livre Ahorro pagado con saldo; lo que falte se cobra con Mercado Pago."""
+    origin = str(payload.get("origin") or "").strip()
+    destination = str(payload.get("destination") or "").strip()
+    if not origin or not destination:
+        raise HTTPException(status_code=422, detail="Faltan origen o destino")
+    quote = _run_local_quote(origin, destination)
+    if quote.get("error"):
+        raise HTTPException(status_code=422, detail="No pudimos calcular el viaje")
+    options = [item for item in quote.get("options", []) if str(item.get("transportTypeId")) in {"1", "2"}]
+    conversation_id = f"web_{uuid.uuid4()}"
+    passenger_key = f"user:{user['id']}"
+    user_id = str(user["id"])
+    quote_id = _save_whatsapp_quote(
+        conversation_id=conversation_id, whatsapp_user=passenger_key,
+        origen=origin, destino=destination, options=options, source="passenger",
+    )
+    stored = _get_whatsapp_quote(quote_id, conversation_id, passenger_key, source="passenger")
+    selected = _quote_option(stored or {}, "2")
+    if not selected:
+        raise HTTPException(status_code=409, detail="La cotización no contiene Livre Ahorro")
+    price = Decimal(str(selected.get("pricePointToPoint", selected.get("price"))))
+
+    with get_cursor() as cur:
+        _release_stale_wallet_payments(cur, user_id)
+        cur.execute("SELECT balance FROM livre_wallet_accounts WHERE user_id = %s FOR UPDATE", (user_id,))
+        account = cur.fetchone()
+        balance = Decimal(str(account["balance"])) if account else Decimal("0")
+        applied = min(balance, price)
+        remainder = price - applied
+        if applied > 0:
+            cur.execute(
+                "UPDATE livre_wallet_accounts SET balance = balance - %s, updated_at = NOW() WHERE user_id = %s",
+                (applied, user_id),
+            )
+        reference = _reference()
+        provider_name = "wallet" if remainder == 0 else "mercadopago"
+        status = "approved" if remainder == 0 else "created"
+        cur.execute(
+            """INSERT INTO livi_payments
+               (provider, source, user_id, quote_id, conversation_id, whatsapp_user, service_type_id,
+                amount, status, external_reference, wallet_amount)
+               VALUES (%s, 'passenger', %s, %s, %s, %s, 2, %s, %s, %s, %s) RETURNING id""",
+            (provider_name, user_id, quote_id, conversation_id, passenger_key, remainder, status, reference, applied),
+        )
+        payment_id = cur.fetchone()["id"]
+
+    if remainder == 0:
+        result = _complete_payment(_payment_row(payment_id=payment_id))
+        return {**result, "paid_with_wallet": float(applied), "charged_mercadopago": 0.0}
+
+    # Lo que falta se cobra con Mercado Pago. El link vence en 30 minutos.
+    expires_at = (datetime.now(timezone.utc) + timedelta(minutes=30)).isoformat()
+    preference = {
+        "items": [{"title": "Livre Ahorro (diferencia)", "quantity": 1, "currency_id": "ARS", "unit_price": float(remainder)}],
+        "external_reference": reference,
+        "notification_url": f"{PUBLIC_API_URL}/payments/mercadopago/webhook",
+        "back_urls": {"success": f"{PASSENGER_PAYMENT_URL}?reference={reference}", "pending": f"{PASSENGER_PAYMENT_URL}?reference={reference}", "failure": f"{PASSENGER_PAYMENT_URL}?reference={reference}"},
+        "auto_return": "approved",
+        "expires": True,
+        "expiration_date_to": expires_at,
+        "metadata": {"payment_id": payment_id, "quote_id": quote_id, "wallet_amount": float(applied)},
+    }
+    try:
+        response = httpx.post(f"{MERCADOPAGO_API}/checkout/preferences", headers=_provider_headers(), json=preference, timeout=20.0)
+        response.raise_for_status()
+        provider = response.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        # Sin link no hay pago: devolvemos el saldo descontado.
+        _refund_wallet_part({"id": payment_id, "user_id": user_id, "wallet_amount": applied, "wallet_refunded_at": None})
+        with get_cursor() as cur:
+            cur.execute("UPDATE livi_payments SET status = 'failed' WHERE id = %s", (payment_id,))
+        raise HTTPException(status_code=502, detail="Mercado Pago no pudo crear el pago. Tu saldo no fue descontado.") from exc
+    init_point = provider.get("init_point")
+    if not init_point:
+        _refund_wallet_part({"id": payment_id, "user_id": user_id, "wallet_amount": applied, "wallet_refunded_at": None})
+        raise HTTPException(status_code=502, detail="Mercado Pago no devolvió un link de pago")
+    with get_cursor() as cur:
+        cur.execute(
+            "UPDATE livi_payments SET provider_preference_id = %s, init_point = %s, provider_response = %s::jsonb WHERE id = %s",
+            (provider.get("id"), init_point, json.dumps(provider), payment_id),
+        )
+    return {"payment_url": init_point, "reference": reference, "wallet_applied": float(applied), "amount_to_pay": float(remainder), "paid_with_wallet": float(applied), "charged_mercadopago": float(remainder)}
+
+
 @router.post("/mercadopago/webhook")
 def mercadopago_webhook(request: Request, payload: dict):
     """Lee el estado real en Mercado Pago y actualiza el pago local."""
@@ -239,8 +360,10 @@ def mercadopago_webhook(request: Request, payload: dict):
         cur.execute("""UPDATE livi_payments
             SET status = %s, payment_method = %s, payment_type = %s, paid_at = %s,
                 provider_payment_id = %s, provider_response = %s::jsonb, updated_at = NOW()
-            WHERE external_reference = %s RETURNING id""", (status, payment_method, payment_type, paid_at, provider_payment_id, json.dumps(provider), reference))
+            WHERE external_reference = %s RETURNING id, user_id, wallet_amount, wallet_refunded_at""", (status, payment_method, payment_type, paid_at, provider_payment_id, json.dumps(provider), reference))
         row = cur.fetchone()
+    if row and status in {"rejected", "cancelled"}:
+        _refund_wallet_part(row)
     result = {"received": True, "payment_id": row["id"] if row else None, "status": status}
     if row and status == "approved":
         try:
