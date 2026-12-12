@@ -1764,6 +1764,15 @@ async def elevenlabs_passenger_message(request: Request):
         if not (tool_ok or sig_ok):
             raise HTTPException(status_code=401, detail="Firma de ElevenLabs inválida")
         body = json.loads(raw_body.decode("utf-8"))
+        parameters_d = body.get("parameters", {}) or {}
+        data_d = body.get("data", {}) or {}
+        log.info(
+            "[ELEVEN TRACE] stage=passenger_message headers=%s header_caller_fp=%s header_conv_fp=%s payload=%s",
+            sorted(k for k in request.headers.keys() if k.startswith("x-livre")),
+            _diag_identity(request.headers.get("x-livre-caller", "")),
+            _diag_identity(request.headers.get("x-livre-conversation", "")),
+            _diag_payload(body, parameters_d, data_d),
+        )
     except HTTPException:
         raise
     except Exception as exc:
