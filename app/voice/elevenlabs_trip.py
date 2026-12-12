@@ -755,10 +755,11 @@ def _get_latest_active_trip(whatsapp_user: str) -> dict | None:
             WHERE whatsapp_user = %s
               AND status IN ('pending', 'searching', 'scheduled', 'assigned', 'accepted',
                              'arriving', 'in_progress', 'conflict')
+              AND COALESCE(updated_at, created_at) > now() - make_interval(hours => %s)
             ORDER BY created_at DESC
             LIMIT 1;
             """,
-            [whatsapp_user],
+            [whatsapp_user, OPEN_TRIP_MAX_AGE_HOURS],
         )
         return cur.fetchone()
 
