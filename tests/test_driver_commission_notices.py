@@ -42,3 +42,13 @@ def test_dry_run_lists_drivers_without_sending(monkeypatch):
     monkeypatch.setattr(dn, "_send_template", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no debe enviar")))
     result = dn.run_period(date(2026, 12, 1), date(2026, 12, 15), mode="live", dry_run=True)
     assert result["items"][0]["status"] == "dry_run"
+
+
+def test_one_off_run_waits_for_configured_time(monkeypatch):
+    from datetime import datetime
+    monkeypatch.setenv("DRIVER_COMMISSION_RUN_AT", "2026-12-12T16:30")
+    monkeypatch.setattr(dn, "_ONE_OFF_DONE", False)
+    before = datetime(2026, 12, 12, 16, 24, tzinfo=dn.BA_TZ)
+    after = datetime(2026, 12, 12, 16, 31, tzinfo=dn.BA_TZ)
+    assert dn.one_off_period_due(before) is None
+    assert dn.one_off_period_due(after) == (date(2026, 12, 1), date(2026, 12, 15))

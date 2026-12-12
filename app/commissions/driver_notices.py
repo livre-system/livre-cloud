@@ -229,12 +229,33 @@ def run_due_period_now(today: date | None = None) -> dict | None:
     return run_period(*period)
 
 
+_ONE_OFF_DONE = False
+
+
+def one_off_period_due(now: datetime) -> tuple[date, date] | None:
+    """Corrida puntual para pruebas: DRIVER_COMMISSION_RUN_AT="AAAA-MM-DDTHH:MM" (hora de Buenos Aires).
+    Usa el período del 1 al 15 del mes de esa fecha. Se ejecuta una sola vez por proceso."""
+    raw = os.getenv("DRIVER_COMMISSION_RUN_AT", "").strip()
+    if not raw or _ONE_OFF_DONE:
+        return None
+    at = datetime.fromisoformat(raw).replace(tzinfo=BA_TZ)
+    if now < at:
+        return None
+    return period_for_run(date(at.year, at.month, 16))
+
+
 async def commission_notice_loop():
-    """Revisa cada 30 minutos si corresponde enviar el aviso (días 1 y 16, desde las 9 h)."""
+    """Revisa cada minuto si corresponde enviar un aviso (corrida puntual o días 1 y 16 desde las 9 h)."""
+    global _ONE_OFF_DONE
     while True:
         try:
             now = datetime.now(BA_TZ)
-            if _mode() != "off" and now.day in (1, 16) and now.hour >= 9:
+            one_off = one_off_period_due(now) if _mode() != "off" else None
+            if one_off:
+                _ONE_OFF_DONE = True
+                result = await asyncio.to_thread(run_period, *one_off)
+                log.info("[DRIVER COMMISSION] corrida puntual mode=%s items=%s", result["mode"], len(result["items"]))
+            elif _mode() != "off" and now.day in (1, 16) and now.hour >= 9:
                 result = await asyncio.to_thread(run_due_period_now, now.date())
                 if result and result["items"]:
                     log.info("[DRIVER COMMISSION] corrida mode=%s items=%s", result["mode"], len(result["items"]))
@@ -242,4 +263,4 @@ async def commission_notice_loop():
             raise
         except Exception:
             log.exception("[DRIVER COMMISSION] error en la revisión")
-        await asyncio.sleep(1800)
+        await asyncio.sleep(60)
