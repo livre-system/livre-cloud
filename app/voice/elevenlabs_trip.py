@@ -1151,8 +1151,8 @@ async def elevenlabs_trip_status(request: Request):
             "status": trip.get("status"),
             "status_message": _trip_status_message(trip),
             "tracking_url": tracking_url,
-            "location": {"latitude": latitude, "longitude": longitude} if location_url else None,
-            "location_url": location_url,
+            "location": None,
+            "location_url": None,
         }
 
     assignment = []
@@ -1175,8 +1175,8 @@ async def elevenlabs_trip_status(request: Request):
         "vehicle": vehicle or None,
         "plate": plate or None,
         "tracking_url": tracking_url,
-        "location": {"latitude": latitude, "longitude": longitude} if location_url else None,
-        "location_url": location_url,
+        "location": None,
+        "location_url": None,
     }
 
 
