@@ -7,6 +7,7 @@ nunca hablan directamente con el proveedor ni reciben credenciales.
 import json
 import logging
 import os
+import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -36,6 +37,9 @@ PASSENGER_PAYMENT_URL = os.getenv(
     "https://livre-pasajeros-production.up.railway.app/payment.html",
 ).strip()
 PUBLIC_API_URL = os.getenv("PUBLIC_API_URL", "https://livre-cloud-production.up.railway.app").rstrip("/")
+PASSENGER_APP_URL = os.getenv("PASSENGER_APP_URL", "https://livre-pasajeros-production.up.railway.app").rstrip("/")
+PAY_LINK_TTL_MINUTES = 30
+PAYER_EMAIL = os.getenv("LIVRE_PAYER_EMAIL", "pagos@livre.com.ar")
 
 
 def _access_token() -> str:
@@ -149,7 +153,11 @@ def create_mercadopago_link(payload: dict):
         )
         payment_id = cur.fetchone()["id"]
         reference = _reference()
-        cur.execute("UPDATE livi_payments SET external_reference = %s WHERE id = %s", (reference, payment_id))
+        pay_token = secrets.token_urlsafe(24)
+        cur.execute(
+            "UPDATE livi_payments SET external_reference = %s, pay_token = %s, pay_token_expires_at = NOW() + INTERVAL '30 minutes' WHERE id = %s",
+            (reference, pay_token, payment_id),
+        )
 
     preference = {
         "items": [{"title": "Livre Ahorro", "quantity": 1, "currency_id": "ARS", "unit_price": float(amount)}],
@@ -172,7 +180,7 @@ def create_mercadopago_link(payload: dict):
         raise HTTPException(status_code=502, detail="Mercado Pago no devolvió un link de pago")
     with get_cursor() as cur:
         cur.execute("UPDATE livi_payments SET provider_preference_id = %s, init_point = %s, provider_response = %s::jsonb WHERE id = %s", (provider.get("id"), init_point, json.dumps(provider), payment_id))
-    return {"payment_id": payment_id, "reference": reference, "payment_url": init_point, "amount": float(amount), "currency": "ARS", "service_type_id": 2}
+    return {"payment_id": payment_id, "reference": reference, "payment_url": init_point, "pay_url": f"{PASSENGER_APP_URL}/pagar.html?t={pay_token}", "amount": float(amount), "currency": "ARS", "service_type_id": 2}
 
 
 @router.post("/passenger/create")
@@ -211,7 +219,7 @@ def whatsapp_payment_link(payload: dict):
     """Tool de WhatsApp: devuelve el link para pagar Livre Ahorro."""
     result = create_mercadopago_link(payload)
     return {
-        "result": f"Link de pago de Livre Ahorro: {result['payment_url']}. Una vez aprobado, se confirma el viaje y se entrega el seguimiento.",
+        "result": f"Link de pago de Livre Ahorro: {result.get('pay_url') or result['payment_url']}. Una vez aprobado, se confirma el viaje y se entrega el seguimiento.",
         **result,
     }
 
@@ -604,3 +612,84 @@ def charge_wallet_with_card(payload: dict, user: dict = Depends(require_auth)):
         row = cur.fetchone()
     detail = provider.get("status_detail") or ""
     return {"status": status, "status_detail": detail, "balance": float(row["balance"]) if row else 0.0}
+
+
+# --- Página de pago de Livre (link que sale desde WhatsApp o la app) ---
+# El token es aleatorio, vence en 30 minutos y sólo sirve para ese viaje y ese monto.
+
+def _pay_link_row(token: str) -> dict:
+    if not token or len(token) < 20:
+        raise HTTPException(status_code=404, detail="Link no válido")
+    with get_cursor() as cur:
+        cur.execute(
+            "SELECT * FROM livi_payments WHERE pay_token = %s AND pay_token_expires_at IS NOT NULL",
+            (token,),
+        )
+        row = cur.fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Link no válido")
+    return row
+
+
+@router.get("/pay-link/{token}")
+def pay_link_info(token: str):
+    row = _pay_link_row(token)
+    quote = _get_whatsapp_quote(row["quote_id"], row["conversation_id"], row["whatsapp_user"], source=row.get("source") or "whatsapp") or {}
+    expired = row["pay_token_expires_at"] < datetime.now(timezone.utc)
+    return {
+        "amount": float(row["amount"]),
+        "currency": "ARS",
+        "service": "Livre Ahorro",
+        "origin": quote.get("origen") or "",
+        "destination": quote.get("destino") or "",
+        "status": row["status"],
+        "expired": bool(expired and row["status"] == "created"),
+        "tracking_url": _tracking_url(row.get("tracking_token")) if row.get("trip_id") else None,
+    }
+
+
+@router.post("/pay-link/{token}/card")
+def pay_link_card(token: str, payload: dict):
+    """Cobra el viaje con la tarjeta que cargó el cliente en la página de Livre."""
+    mp_token = str(payload.get("token") or "").strip()
+    if not mp_token:
+        raise HTTPException(status_code=422, detail="Falta confirmar la tarjeta")
+    row = _pay_link_row(token)
+    if row["status"] == "approved":
+        return {"status": "approved", **_complete_payment(_payment_row(payment_id=row["id"]))}
+    if row["status"] != "created" or row["pay_token_expires_at"] < datetime.now(timezone.utc):
+        raise HTTPException(status_code=409, detail="Este link ya no está disponible. Pedí un viaje nuevo.")
+    access = _access_token()
+    body = {
+        "transaction_amount": float(row["amount"]),
+        "token": mp_token,
+        "description": "Livre Ahorro",
+        "installments": 1,
+        "payer": {"email": PAYER_EMAIL},
+        "external_reference": row["external_reference"],
+        "statement_descriptor": "LIVRE",
+        "notification_url": f"{PUBLIC_API_URL}/payments/mercadopago/webhook",
+        "metadata": {"payment_id": row["id"], "quote_id": row["quote_id"]},
+    }
+    try:
+        response = httpx.post(
+            f"{MERCADOPAGO_API}/v1/payments",
+            headers={"Authorization": f"Bearer {access}", "Content-Type": "application/json", "X-Idempotency-Key": row["external_reference"]},
+            json=body,
+            timeout=30.0,
+        )
+        provider = response.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(status_code=502, detail="Mercado Pago no respondió. Probá de nuevo.") from exc
+    status = str(provider.get("status") or "rejected")
+    with get_cursor() as cur:
+        cur.execute(
+            """UPDATE livi_payments SET status = %s, provider_payment_id = %s, provider_response = %s::jsonb,
+               paid_at = CASE WHEN %s = 'approved' THEN NOW() ELSE paid_at END, updated_at = NOW()
+               WHERE id = %s""",
+            (status, str(provider.get("id") or ""), json.dumps(provider), status, row["id"]),
+        )
+    if status == "approved":
+        result = _complete_payment(_payment_row(payment_id=row["id"]))
+        return {"status": "approved", **result}
+    return {"status": status, "status_detail": provider.get("status_detail") or ""}
