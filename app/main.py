@@ -83,7 +83,14 @@ from app.passenger.wallet import router as passenger_wallet_router
 from app.passenger.otp import router as passenger_otp_router
 from app.commissions.driver_notices import commission_notice_loop
 
-app = FastAPI(title="Livre Cloud", lifespan=lifespan)
+_ENABLE_API_DOCS = os.getenv("ENABLE_API_DOCS", "0").strip() == "1"
+app = FastAPI(
+    title="Livre Cloud",
+    lifespan=lifespan,
+    docs_url="/docs" if _ENABLE_API_DOCS else None,
+    redoc_url="/redoc" if _ENABLE_API_DOCS else None,
+    openapi_url="/openapi.json" if _ENABLE_API_DOCS else None,
+)
 
 
 @app.middleware("http")
