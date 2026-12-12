@@ -1,0 +1,151 @@
+"""Livi para pasajeros (voz en la app web).
+
+- GET  /passenger/voice/session  -> URL firmada para abrir la conversación (solo pasajeros logueados).
+- POST /passenger/voice/agent    -> crea el agente de voz de pasajeros en ElevenLabs (admin).
+
+Las herramientas (cotizar, pedir, estado, cancelar) se ejecutan en el navegador del pasajero,
+usando los mismos endpoints y reglas que la pantalla, así no hay un segundo camino para pedir viajes.
+"""
+import hmac
+import logging
+import os
+
+import httpx
+from fastapi import APIRouter, Depends, Header, HTTPException
+
+from app.core.jwt import require_auth
+
+log = logging.getLogger(__name__)
+router = APIRouter(prefix="/passenger/voice", tags=["passenger-voice"])
+
+ELEVEN_BASE = "https://api.elevenlabs.io/v1/convai"
+
+PROMPT = """Sos Livi, la asistente de voz de Livre (Viaja Livre) en Bahía Blanca. Hablás en español rioplatense, claro y breve.
+Ayudás al pasajero a pedir un viaje solo con la voz.
+
+Reglas obligatorias:
+1. Para pedir un viaje necesitás origen y destino (dirección con número y ciudad).
+2. Primero llamá a get_quote con origen y destino. Leé en voz alta las opciones y los precios que devuelve.
+3. Antes de pedir, confirmá en voz alta las dos direcciones y el servicio elegido, y esperá un "sí" explícito del pasajero.
+4. Solo después de ese "sí", llamá a confirm_trip con los mismos datos y el service_type_id de la cotización.
+5. Si el servicio es Livre Ahorro, avisale que el pago se hace con el botón que aparece en la pantalla.
+6. Para saber cómo va el viaje, llamá a trip_status. Para cancelar, confirmá primero y después llamá a cancel_trip.
+7. Nunca inventes precios, conductores ni tiempos: usá solo lo que devuelven las herramientas.
+8. Si una herramienta falla, decíselo al pasajero con el mensaje que te devuelve, sin inventar."""
+
+TOOLS = [
+    {
+        "type": "client",
+        "name": "get_quote",
+        "description": "Cotiza un viaje con origen y destino. Devuelve las opciones de servicio y el precio.",
+        "expects_response": True,
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "origin": {"type": "string", "description": "Dirección de salida con número y ciudad"},
+                "destination": {"type": "string", "description": "Dirección de destino con número y ciudad"},
+            },
+            "required": ["origin", "destination"],
+        },
+    },
+    {
+        "type": "client",
+        "name": "confirm_trip",
+        "description": "Pide el viaje cotizado. Usar solo después de que el pasajero confirmó en voz alta.",
+        "expects_response": True,
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "origin": {"type": "string"},
+                "destination": {"type": "string"},
+                "service_type_id": {"type": "string", "description": "service_type_id de la opción elegida"},
+            },
+            "required": ["origin", "destination", "service_type_id"],
+        },
+    },
+    {
+        "type": "client",
+        "name": "trip_status",
+        "description": "Devuelve el estado actual del viaje del pasajero.",
+        "expects_response": True,
+        "parameters": {"type": "object", "properties": {}},
+    },
+    {
+        "type": "client",
+        "name": "cancel_trip",
+        "description": "Cancela el viaje actual. Usar solo después de que el pasajero confirmó.",
+        "expects_response": True,
+        "parameters": {
+            "type": "object",
+            "properties": {"reason": {"type": "string", "description": "Motivo informado por el pasajero"}},
+            "required": ["reason"],
+        },
+    },
+]
+
+
+def _api_key() -> str:
+    key = os.getenv("ELEVENLABS_API_KEY", "").strip()
+    if not key:
+        raise HTTPException(status_code=503, detail="Livi no está disponible en este momento")
+    return key
+
+
+@router.get("/session")
+def passenger_voice_session(user: dict = Depends(require_auth)):
+    agent_id = os.getenv("PASSENGER_VOICE_AGENT_ID", "").strip()
+    if not agent_id:
+        raise HTTPException(status_code=503, detail="Livi no está disponible en este momento")
+    try:
+        response = httpx.get(
+            f"{ELEVEN_BASE}/conversation/get_signed_url",
+            params={"agent_id": agent_id},
+            headers={"xi-api-key": _api_key()},
+            timeout=15,
+        )
+    except httpx.HTTPError as exc:
+        log.error("[PASSENGER VOICE] no se pudo pedir la URL firmada: %s", exc)
+        raise HTTPException(status_code=502, detail="No pudimos conectar con Livi, probá de nuevo")
+    if response.status_code != 200:
+        log.error("[PASSENGER VOICE] ElevenLabs respondió %s", response.status_code)
+        raise HTTPException(status_code=502, detail="No pudimos conectar con Livi, probá de nuevo")
+    return {
+        "signed_url": response.json().get("signed_url"),
+        "dynamic_variables": {"passenger_name": str(user.get("name") or "Pasajero")},
+    }
+
+
+@router.post("/agent")
+def create_passenger_voice_agent(x_admin_token: str | None = Header(default=None)):
+    expected = os.getenv("ADMIN_DB_TOKEN", "")
+    if not expected or not hmac.compare_digest(x_admin_token or "", expected):
+        raise HTTPException(status_code=403, detail="Token inválido")
+    voice_id = os.getenv("ELEVENLABS_VOICE_ID", "").strip()
+    body = {
+        "name": "Livi Pasajeros (Livre)",
+        "conversation_config": {
+            "agent": {
+                "first_message": "Hola, soy Livi. ¿A dónde querés ir? Decime el origen y el destino.",
+                "language": "es",
+                "prompt": {
+                    "prompt": PROMPT,
+                    "llm": "gemini-2.5-flash",
+                    "temperature": 0.3,
+                    "tools": TOOLS,
+                },
+            },
+            "tts": {"voice_id": voice_id} if voice_id else {},
+        },
+    }
+    try:
+        response = httpx.post(
+            f"{ELEVEN_BASE}/agents/create",
+            json=body,
+            headers={"xi-api-key": _api_key(), "Content-Type": "application/json"},
+            timeout=30,
+        )
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=f"ElevenLabs no respondió: {exc}")
+    if response.status_code >= 300:
+        raise HTTPException(status_code=502, detail=f"ElevenLabs rechazó el agente: {response.text[:300]}")
+    return {"agent_id": response.json().get("agent_id")}
