@@ -25,7 +25,7 @@ def test_period_label_and_money_format():
 
 def test_off_mode_never_sends_or_claims(monkeypatch):
     monkeypatch.setenv("DRIVER_COMMISSION_MODE", "off")
-    monkeypatch.setattr(dn, "build_driver_summaries", lambda s, e: [{
+    monkeypatch.setattr(dn, "build_owner_summaries", lambda s, e: [{
         "driver_user_id": "d1", "driver_name": "Juan", "phone": "+5491100000000",
         "trips": 5, "total": Decimal("25000"), "commission": Decimal("3750.00")}])
     sent = []
@@ -36,7 +36,7 @@ def test_off_mode_never_sends_or_claims(monkeypatch):
 
 
 def test_dry_run_lists_drivers_without_sending(monkeypatch):
-    monkeypatch.setattr(dn, "build_driver_summaries", lambda s, e: [{
+    monkeypatch.setattr(dn, "build_owner_summaries", lambda s, e: [{
         "driver_user_id": "d1", "driver_name": "Juan", "phone": "",
         "trips": 2, "total": Decimal("10000"), "commission": Decimal("1500.00")}])
     monkeypatch.setattr(dn, "_send_template", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no debe enviar")))
