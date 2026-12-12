@@ -15,6 +15,7 @@ from pydantic import BaseModel
 
 from app.core.database import get_cursor
 from app.core.jwt import require_auth
+from app.passenger.otp import require_grant
 from app.core.rate_limit import payment_action_limiter
 
 log = logging.getLogger(__name__)
@@ -104,6 +105,8 @@ def create_deposit(payload: DepositIn, user: dict = Depends(require_auth)):
     amount = validate_deposit_amount(payload.amount)
     token = _access_token()
     user_id = str(user["id"])
+    with get_cursor() as cur:
+        require_grant(cur, user_id, "wallet_load")
     reference = f"{WALLET_REFERENCE_PREFIX}{uuid.uuid4()}"
     with get_cursor() as cur:
         cur.execute(

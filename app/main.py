@@ -79,6 +79,7 @@ async def _outbox_loop():
 from app.commissions.router import router as driver_commission_router
 from app.passenger.router import router as passenger_account_router
 from app.passenger.wallet import router as passenger_wallet_router
+from app.passenger.otp import router as passenger_otp_router
 from app.commissions.driver_notices import commission_notice_loop
 
 app = FastAPI(title="Livre Cloud", lifespan=lifespan)
@@ -133,6 +134,7 @@ app.include_router(crm_router)
 app.include_router(driver_commission_router)
 app.include_router(passenger_account_router)
 app.include_router(passenger_wallet_router)
+app.include_router(passenger_otp_router)
 app.include_router(mobility_router)
 app.include_router(payments_router)
 app.include_router(whatsapp_payments_router)
