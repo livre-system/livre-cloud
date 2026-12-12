@@ -55,9 +55,10 @@ def period_for_run(today: date) -> tuple[date, date] | None:
 
 
 def period_label(start: date, end: date) -> str:
+    """Texto del período para la plantilla: la plantilla ya dice "del período" antes de la variable."""
     if start.month == end.month and start.year == end.year:
-        return f"del {start.day} al {end.day} de {MONTHS[end.month - 1]}"
-    return f"del {start.day} de {MONTHS[start.month - 1]} al {end.day} de {MONTHS[end.month - 1]}"
+        return f"{start.day} al {end.day} de {MONTHS[end.month - 1]}"
+    return f"{start.day} de {MONTHS[start.month - 1]} al {end.day} de {MONTHS[end.month - 1]}"
 
 
 def _money(value) -> str:
