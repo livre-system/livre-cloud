@@ -77,13 +77,13 @@ def register_driver_message_tool() -> None:
             print(f">>> [DRIVER MSG TOOL] POST tool {created.status_code} {created.text[:200]}", flush=True)
             return
         new_id = created.json().get("id")
-        prompt["tool_ids"] = tool_ids + [new_id]
         patched = httpx.patch(
             agent_url,
             headers=headers,
-            json={"conversation_config": {"agent": {"prompt": prompt}}},
+            json={"conversation_config": {"agent": {"prompt": {"tool_ids": tool_ids + [new_id]}}}},
             timeout=15,
         )
-        print(f">>> [DRIVER MSG TOOL] PATCH agente {patched.status_code}", flush=True)
+        detail = "" if patched.status_code < 400 else " " + patched.text[:300]
+        print(f">>> [DRIVER MSG TOOL] PATCH agente {patched.status_code}{detail}", flush=True)
     except Exception as exc:  # noqa: BLE001
         print(f">>> [DRIVER MSG TOOL] error: {type(exc).__name__}", flush=True)
