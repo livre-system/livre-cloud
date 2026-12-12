@@ -280,6 +280,9 @@ def passenger_wallet_pay(payload: dict, user: dict = Depends(require_auth)):
         account = cur.fetchone()
         balance = Decimal(str(account["balance"])) if account else Decimal("0")
         applied = min(balance, price)
+        if applied > 0:
+            from app.passenger.otp import require_grant as _grant
+            _grant(cur, user_id, "wallet_pay")
         remainder = price - applied
         if applied > 0:
             cur.execute(
@@ -463,6 +466,9 @@ def add_passenger_card(payload: dict, user: dict = Depends(require_auth)):
     if not token:
         raise HTTPException(status_code=422, detail="Falta el token de la tarjeta")
     _access_token()
+    from app.passenger.otp import require_grant as _grant
+    with get_cursor() as cur:
+        _grant(cur, str(user["id"]), "card_add")
     customer_id = _mp_customer_for_user(user)
     try:
         response = httpx.post(

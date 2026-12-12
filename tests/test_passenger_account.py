@@ -41,3 +41,18 @@ def test_wallet_deposit_amount_limits():
         validate_deposit_amount(600000)
     with pytest.raises(HTTPException):
         validate_deposit_amount("abc")
+
+
+def test_normalize_phone_argentina_variants():
+    from app.passenger.otp import normalize_phone
+    assert normalize_phone("2914 123456") == "5492914123456"
+    assert normalize_phone("+54 9 291 412-3456") == "5492914123456"
+    assert normalize_phone("0291 4123456") == "5492914123456"
+
+
+def test_code_hash_depends_on_secret(monkeypatch):
+    from app.passenger import otp
+    monkeypatch.setenv("CREDENTIALS_SECRET", "a" * 32)
+    h1 = otp._hash_code("123456")
+    monkeypatch.setenv("CREDENTIALS_SECRET", "b" * 32)
+    assert otp._hash_code("123456") != h1
