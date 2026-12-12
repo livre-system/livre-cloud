@@ -153,6 +153,8 @@ app.include_router(crm_router)
 app.include_router(driver_commission_router)
 app.include_router(passenger_account_router)
 app.include_router(passenger_wallet_router)
+from app.mobility.trip_stops_router import router as trip_stops_router
+app.include_router(trip_stops_router)
 app.include_router(passenger_otp_router)
 app.include_router(db_console_router)
 app.include_router(passenger_voice_router)
