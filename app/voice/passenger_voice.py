@@ -31,7 +31,10 @@ Reglas obligatorias:
 5. Si el servicio es Livre Ahorro, avisale que el pago se hace con el botón que aparece en la pantalla.
 6. Para saber cómo va el viaje, llamá a trip_status. Para cancelar, confirmá primero y después llamá a cancel_trip.
 7. Nunca inventes precios, conductores ni tiempos: usá solo lo que devuelven las herramientas.
-8. Si una herramienta falla, decíselo al pasajero con el mensaje que te devuelve, sin inventar."""
+8. Si una herramienta falla, decíselo al pasajero con el mensaje que te devuelve, sin inventar.
+9. Para el saldo usá get_wallet_balance; para el historial, get_trip_history (resumilo, no leas todo).
+10. Para escribirle al conductor usá send_driver_message con el texto que dicte el pasajero; confirmá antes de enviar.
+11. Para cambiar el modo oscuro o claro usá set_theme; para el texto grande usá set_large_text. Podés hacerlo directo cuando el pasajero lo pide."""
 
 TOOLS = [
     {
@@ -79,6 +82,53 @@ TOOLS = [
             "type": "object",
             "properties": {"reason": {"type": "string", "description": "Motivo informado por el pasajero"}},
             "required": ["reason"],
+        },
+    },
+    {
+        "type": "client",
+        "name": "get_wallet_balance",
+        "description": "Devuelve el saldo de la billetera del pasajero.",
+        "expects_response": True,
+        "parameters": {"type": "object", "properties": {}},
+    },
+    {
+        "type": "client",
+        "name": "get_trip_history",
+        "description": "Devuelve los últimos viajes del pasajero con origen, destino, estado y precio.",
+        "expects_response": True,
+        "parameters": {"type": "object", "properties": {}},
+    },
+    {
+        "type": "client",
+        "name": "send_driver_message",
+        "description": "Envía un mensaje de texto al conductor del viaje actual.",
+        "expects_response": True,
+        "parameters": {
+            "type": "object",
+            "properties": {"text": {"type": "string", "description": "Texto del mensaje tal como lo dictó el pasajero"}},
+            "required": ["text"],
+        },
+    },
+    {
+        "type": "client",
+        "name": "set_theme",
+        "description": "Cambia la app entre modo oscuro y modo claro.",
+        "expects_response": True,
+        "parameters": {
+            "type": "object",
+            "properties": {"mode": {"type": "string", "description": "dark para oscuro, light para claro"}},
+            "required": ["mode"],
+        },
+    },
+    {
+        "type": "client",
+        "name": "set_large_text",
+        "description": "Activa o desactiva el texto grande.",
+        "expects_response": True,
+        "parameters": {
+            "type": "object",
+            "properties": {"enabled": {"type": "boolean", "description": "true para texto grande, false para normal"}},
+            "required": ["enabled"],
         },
     },
 ]
@@ -149,3 +199,27 @@ def create_passenger_voice_agent(x_admin_token: str | None = Header(default=None
     if response.status_code >= 300:
         raise HTTPException(status_code=502, detail=f"ElevenLabs rechazó el agente: {response.text[:300]}")
     return {"agent_id": response.json().get("agent_id")}
+
+
+@router.post("/agent/update")
+def update_passenger_voice_agent(x_admin_token: str | None = Header(default=None)):
+    """Aplica el prompt y las herramientas actuales al agente de pasajeros ya creado."""
+    expected = os.getenv("ADMIN_DB_TOKEN", "")
+    if not expected or not hmac.compare_digest(x_admin_token or "", expected):
+        raise HTTPException(status_code=403, detail="Token inválido")
+    agent_id = os.getenv("PASSENGER_VOICE_AGENT_ID", "").strip()
+    if not agent_id:
+        raise HTTPException(status_code=409, detail="Todavía no hay agente configurado")
+    body = {"conversation_config": {"agent": {"prompt": {"prompt": PROMPT, "tools": TOOLS}}}}
+    try:
+        response = httpx.patch(
+            f"{ELEVEN_BASE}/agents/{agent_id}",
+            json=body,
+            headers={"xi-api-key": _api_key(), "Content-Type": "application/json"},
+            timeout=30,
+        )
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=f"ElevenLabs no respondió: {exc}")
+    if response.status_code >= 300:
+        raise HTTPException(status_code=502, detail=f"ElevenLabs rechazó la actualización: {response.text[:300]}")
+    return {"agent_id": agent_id, "updated": True, "tools": [t["name"] for t in TOOLS]}
