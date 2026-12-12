@@ -1763,6 +1763,15 @@ async def elevenlabs_passenger_message(request: Request):
     except Exception as exc:
         raise HTTPException(status_code=400, detail="JSON inválido") from exc
 
+    # Identidad del pasajero enviada por el tool como headers (variables de ElevenLabs).
+    # Si la variable no se resolvió, llega con llaves: la ignoramos.
+    header_caller = request.headers.get("x-livre-caller", "").strip()
+    header_conversation = request.headers.get("x-livre-conversation", "").strip()
+    if header_caller and "{{" not in header_caller and not body.get("system__caller_id"):
+        body["system__caller_id"] = header_caller
+    if header_conversation and "{{" not in header_conversation and not body.get("conversation_id"):
+        body["conversation_id"] = header_conversation
+
     parameters = body.get("parameters", {}) or {}
     data = body.get("data", {}) or {}
     message = str(
