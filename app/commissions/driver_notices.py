@@ -172,11 +172,13 @@ def _finish(summary: dict, start: date, mode: str, status: str, provider_status:
         )
 
 
-def run_period(start: date, end: date, mode: str | None = None, dry_run: bool = False) -> dict:
+def run_period(start: date, end: date, mode: str | None = None, dry_run: bool = False, only_driver: str | None = None) -> dict:
     """Envía (o simula) los avisos del período. Devuelve un resumen."""
     mode = mode or _mode()
     test_recipient = _normalize_e164(os.getenv("DRIVER_COMMISSION_TEST_RECIPIENT", ""))
     summaries = build_driver_summaries(start, end)
+    if only_driver:
+        summaries = [x for x in summaries if only_driver.upper() in str(x["driver_name"]).upper()]
     result = {"period_start": str(start), "period_end": str(end), "mode": mode,
               "dry_run": dry_run, "items": []}
     for summary in summaries:
@@ -222,6 +224,17 @@ def run_period(start: date, end: date, mode: str | None = None, dry_run: bool = 
     return result
 
 
+def _reset_notice_for_driver(name_part: str, start: date, mode: str) -> None:
+    """Borra el registro previo de un chofer (solo para la corrida puntual con filtro), así se puede reenviar."""
+    with get_cursor() as cur:
+        cur.execute(
+            """DELETE FROM livre_driver_commission_notices
+               WHERE period_start = %s AND mode = %s AND UPPER(driver_name) LIKE %s""",
+            (start, mode, f"%{name_part.upper()}%"),
+        )
+        log.info("[DRIVER COMMISSION] registro previo borrado para reenvío filtro=%s", name_part)
+
+
 def run_due_period_now(today: date | None = None) -> dict | None:
     today = today or datetime.now(BA_TZ).date()
     period = period_for_run(today)
@@ -254,7 +267,10 @@ async def commission_notice_loop():
             one_off = one_off_period_due(now) if _mode() != "off" else None
             if one_off:
                 _ONE_OFF_DONE = True
-                result = await asyncio.to_thread(run_period, *one_off)
+                only = os.getenv("DRIVER_COMMISSION_ONLY_DRIVER", "").strip() or None
+                if only:
+                    await asyncio.to_thread(_reset_notice_for_driver, only, one_off[0], _mode())
+                result = await asyncio.to_thread(run_period, one_off[0], one_off[1], None, False, only)
                 log.info("[DRIVER COMMISSION] corrida puntual mode=%s items=%s", result["mode"], len(result["items"]))
             elif _mode() != "off" and now.day in (1, 16) and now.hour >= 9:
                 result = await asyncio.to_thread(run_due_period_now, now.date())
