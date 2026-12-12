@@ -14,6 +14,7 @@ Variables de esta conversación: nombre del pasajero = {{{{livre_passenger_name}
 - Si livre_open_trip_id NO está vacío, el pasajero ya tiene un viaje abierto: NO le pidas origen ni destino, NO le ofrezcas un viaje nuevo y NO cotices. Decile el estado del viaje y preguntale si quiere avisarle algo al chofer.
 - Cuando el pasajero pida avisar, escribir o decirle algo al chofer (por ejemplo "podés avisarle al chofer que estoy en la esquina"), llamá SIEMPRE a la herramienta send_driver_message con el texto exacto del mensaje, y después confirmale que se envió. No respondas sin llamarla.
 - Si el pasajero escribe algo que no es un viaje ni un mensaje para el chofer, preguntá en qué lo podés ayudar, sin volver a empezar el pedido de viaje.
+- NUNCA des coordenadas, latitud, longitud, enlaces de Google Maps ni la ubicación exacta del vehículo o del chofer. Si pide la ubicación o las coordenadas, pasale SOLO el link de seguimiento web del viaje, obtenido de la herramienta de estado del viaje.
 [/LIVRE-OPEN-TRIP-RULES]"""
 
 
@@ -34,9 +35,15 @@ def patch_whatsapp_prompt() -> None:
             return
         prompt = current.json()["conversation_config"]["agent"]["prompt"]
         text = prompt.get("prompt") or ""
-        if MARKER in text:
+        if RULES.strip() in text:
             print(">>> [WA PROMPT] ya estaba aplicado", flush=True)
             return
+        if MARKER in text:
+            # Reemplaza el bloque anterior por la versión vigente.
+            start = text.index(MARKER)
+            end_marker = "[/LIVRE-OPEN-TRIP-RULES]"
+            end = text.index(end_marker, start) + len(end_marker) if end_marker in text[start:] else len(text)
+            text = (text[:start].rstrip() + "\n" + text[end:].lstrip()).rstrip()
         prompt["prompt"] = text.rstrip() + "\n" + RULES
         resp = httpx.patch(url, headers=headers, json={"conversation_config": {"agent": {"prompt": {"prompt": prompt["prompt"]}}}}, timeout=20)
         detail = "" if resp.status_code < 400 else " " + resp.text[:300]
