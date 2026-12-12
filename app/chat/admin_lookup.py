@@ -809,3 +809,56 @@ def execute_tool(name: str, args: dict) -> str:  # noqa: F811
     if name == "diagnostico_empresa":
         return diagnostico_empresa(int(args.get("dias") or 15))
     return _execute_with_diag(name, args)
+
+
+# ── Cambio de disponibilidad de chofer (escritura, pedida por el operador) ──
+
+_AVAILABILITY_ALIASES = {
+    "disponible": "available",
+    "available": "available",
+    "no disponible": "unavailable",
+    "unavailable": "unavailable",
+    "fuera de servicio": "out_of_service",
+    "out_of_service": "out_of_service",
+}
+_AVAILABILITY_LABELS = {
+    "available": "disponible",
+    "unavailable": "no disponible",
+    "out_of_service": "fuera de servicio",
+}
+
+
+def set_driver_availability(nombre: str, estado: str) -> str:
+    words = _words(nombre)
+    status = _AVAILABILITY_ALIASES.get(_norm(estado or ""))
+    if not words:
+        return "Decime el nombre del chofer."
+    if not status:
+        return "Estado no válido. Usá disponible, no disponible o fuera de servicio."
+    try:
+        where = " AND ".join([f"{_ai('u.name')} LIKE %s"] * len(words))
+        params = [f"%{w}%" for w in words]
+        with get_cursor() as cur:
+            cur.execute(
+                f"""SELECT a.user_id, u.name FROM livre_driver_accounts a
+                      JOIN livre_users u ON u.id = a.user_id
+                     WHERE a.active = TRUE AND {where}
+                     ORDER BY u.name LIMIT 6""",
+                params,
+            )
+            rows = cur.fetchall()
+            if not rows:
+                return f"No encontré ningún chofer activo que coincida con '{nombre}'."
+            if len(rows) > 1:
+                names = ", ".join(r["name"] for r in rows)
+                return f"Hay más de un chofer con ese nombre ({names}). Decime el nombre completo."
+            cur.execute(
+                """UPDATE livre_driver_accounts
+                      SET operational_status = %s, updated_at = NOW()
+                    WHERE user_id = %s AND active = TRUE""",
+                (status, rows[0]["user_id"]),
+            )
+        return f"Listo: {rows[0]['name']} quedó como {_AVAILABILITY_LABELS[status]}."
+    except Exception as exc:  # noqa: BLE001
+        print(f">>> ADMIN LOOKUP availability error: {exc}", flush=True)
+        return "No pude cambiar la disponibilidad del chofer."
