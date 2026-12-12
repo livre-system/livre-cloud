@@ -1730,6 +1730,26 @@ PASSENGER_CHAT_STATUSES = ('assigned', 'arriving', 'in_progress')
 PASSENGER_CHAT_AFTER_COMPLETION_MINUTES = 60
 
 
+def _get_chat_eligible_trip_by_conversation(conversation_id: str) -> dict | None:
+    """Viaje con conductor asignado creado desde esta misma conversación de WhatsApp."""
+    if not conversation_id:
+        return None
+    with get_cursor() as cur:
+        cur.execute(
+            """
+            SELECT id, origen, destino, status, tracking_token, assigned_driver_user_id
+            FROM livi_trips
+            WHERE conversation_id = %s
+              AND assigned_driver_user_id IS NOT NULL
+              AND status IN %s
+            ORDER BY created_at DESC
+            LIMIT 1;
+            """,
+            (conversation_id, OPEN_TRIP_STATUSES),
+        )
+        return cur.fetchone()
+
+
 def _get_chat_eligible_trip(whatsapp_user: str, whatsapp_phone: str) -> dict | None:
     digits = re.sub(r"\D", "", whatsapp_user or whatsapp_phone or "")
     if not digits:
@@ -1837,6 +1857,9 @@ async def elevenlabs_passenger_message(request: Request):
         whatsapp_user, whatsapp_phone = _get_saved_identity(conversation_id)
 
     trip = _get_chat_eligible_trip(whatsapp_user, whatsapp_phone)
+    if not trip and conversation_id:
+        # Respaldo: el viaje quedó ligado a esta conversación de WhatsApp al crearse.
+        trip = _get_chat_eligible_trip_by_conversation(conversation_id)
     if not trip:
         return {"result": "Todavía no hay un conductor asignado a tu viaje, así que no puedo enviarle el mensaje. Cuando te confirmen el conductor, podés escribirle."}
 
