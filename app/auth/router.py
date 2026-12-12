@@ -288,3 +288,25 @@ def save_payment_pending(user: dict = Depends(require_auth)):
             ON CONFLICT (username) DO UPDATE SET created_at = NOW()
         """, [user["email"]])
     return {"ok": True}
+
+
+@router.get("/tutorial")
+def tutorial_status(user: dict = Depends(require_auth)):
+    """Si el usuario ya vio el recorrido de primer ingreso (vale para pasajero y operador)."""
+    with get_cursor() as cur:
+        cur.execute("SELECT tutorial_seen_at FROM livre_users WHERE id::text = %s", (str(user["id"]),))
+        row = cur.fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Usuario no encontrado")
+    return {"seen": row["tutorial_seen_at"] is not None}
+
+
+@router.post("/tutorial/seen")
+def tutorial_mark_seen(user: dict = Depends(require_auth)):
+    """Marca el recorrido como visto. Idempotente: conserva la primera fecha."""
+    with get_cursor() as cur:
+        cur.execute(
+            "UPDATE livre_users SET tutorial_seen_at = COALESCE(tutorial_seen_at, NOW()) WHERE id::text = %s",
+            (str(user["id"]),),
+        )
+    return {"seen": True}

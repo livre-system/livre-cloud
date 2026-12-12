@@ -1,0 +1,1 @@
+ALTER TABLE livre_users ADD COLUMN IF NOT EXISTS tutorial_seen_at TIMESTAMPTZ;
