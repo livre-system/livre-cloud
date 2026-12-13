@@ -66,8 +66,10 @@ def driver_commission_diagnostics(
     request: Request,
     period_start: str = Query(default="2026-12-01", max_length=10),
     period_end: str = Query(default="2026-12-15", max_length=10),
+    list_owners: bool = Query(default=False),
 ):
-    """Solo lectura: conteos para ver qué datos faltan (requiere header x-diagnostics-key)."""
+    """Solo lectura: conteos para ver qué datos faltan (requiere header x-diagnostics-key).
+    Con list_owners=true devuelve los propietarios que recibirían el aviso (nombre, teléfono, monto)."""
     import hmac
     expected = os.getenv("COMMISSION_DIAGNOSTICS_KEY", "")
     if not expected or not hmac.compare_digest(request.headers.get("x-diagnostics-key", ""), expected):
@@ -124,7 +126,16 @@ def driver_commission_diagnostics(
             (begin, stop),
         )
         with_vehicle_link = db.fetchone()["n"]
+    owners_list = None
+    if list_owners:
+        from app.commissions.driver_notices import build_owner_summaries
+        owners_list = [
+            {"name": x["driver_name"], "phone": x["phone"], "trips": x["trips"],
+             "total": str(x["total"]), "commission": str(x["commission"])}
+            for x in build_owner_summaries(start, end)
+        ]
     return {
+        "owners_to_notify": owners_list,
         "period": [period_start, period_end],
         "drivers_accounts": drivers,
         "drivers_with_active_vehicle": drivers_with_vehicle,
