@@ -1,6 +1,7 @@
+import os
 from datetime import date, datetime
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from app.commissions.driver_notices import BA_TZ, _mode, period_for_run, run_period
 from app.core.database import get_cursor
@@ -62,11 +63,15 @@ def driver_commission_run(
 
 @router.get("/diagnostics")
 def driver_commission_diagnostics(
+    request: Request,
     period_start: str = Query(default="2026-12-01", max_length=10),
     period_end: str = Query(default="2026-12-15", max_length=10),
-    user: dict = Depends(_require_crm_operator),
 ):
-    """Solo lectura: qué datos faltan para que la comisión llegue a los propietarios."""
+    """Solo lectura: conteos para ver qué datos faltan (requiere header x-diagnostics-key)."""
+    import hmac
+    expected = os.getenv("COMMISSION_DIAGNOSTICS_KEY", "")
+    if not expected or not hmac.compare_digest(request.headers.get("x-diagnostics-key", ""), expected):
+        raise HTTPException(status_code=401, detail="No autorizado")
     start = date.fromisoformat(period_start)
     end = date.fromisoformat(period_end)
     begin = datetime(start.year, start.month, start.day, tzinfo=BA_TZ)
