@@ -83,6 +83,14 @@ def driver_commission_diagnostics(
         drivers = db.fetchone()["n"]
         db.execute("SELECT COUNT(DISTINCT driver_user_id) AS n FROM livre_vehicle_driver_assignments WHERE active")
         drivers_with_vehicle = db.fetchone()["n"]
+        db.execute("SELECT COUNT(*) AS n, COUNT(DISTINCT driver_user_id) AS d FROM livre_driver_vehicles")
+        legacy = db.fetchone()
+        db.execute(
+            """SELECT COUNT(*) AS n FROM livre_driver_vehicles dv
+               JOIN livre_crm_vehicles cv ON UPPER(cv.plate) = UPPER(dv.vehicle_label)
+               WHERE cv.owner_id IS NOT NULL"""
+        )
+        legacy_matched = db.fetchone()["n"]
         db.execute("SELECT COUNT(*) AS n FROM livre_crm_vehicles")
         vehicles = db.fetchone()["n"]
         db.execute("SELECT COUNT(*) AS n FROM livre_crm_vehicles WHERE owner_id IS NOT NULL")
@@ -120,6 +128,9 @@ def driver_commission_diagnostics(
         "period": [period_start, period_end],
         "drivers_accounts": drivers,
         "drivers_with_active_vehicle": drivers_with_vehicle,
+        "legacy_driver_vehicle_links": legacy["n"],
+        "legacy_drivers_with_vehicle": legacy["d"],
+        "legacy_links_matched_to_owner": legacy_matched,
         "vehicles": vehicles,
         "vehicles_with_owner": vehicles_with_owner,
         "owners": owners,
