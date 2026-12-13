@@ -6,7 +6,7 @@ import re
 import httpx
 
 NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
-USER_AGENT = "LivreCloud-MAGIIS/1.0"
+USER_AGENT = "LivreCloud/1.0"
 
 
 class GeocodingError(RuntimeError):
