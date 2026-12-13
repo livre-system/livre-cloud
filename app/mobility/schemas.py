@@ -36,6 +36,8 @@ class DriverOperationalStatusResponse(BaseModel):
 class TripQuoteRequest(BaseModel):
     origin: str = Field(min_length=3, max_length=240)
     destination: str = Field(min_length=3, max_length=240)
+    # Direcciones adicionales en orden, después del destino (hasta 3 más: 4 en total).
+    extra_destinations: list[str] = Field(default_factory=list, max_length=3)
     origin_latitude: float | None = None
     origin_longitude: float | None = None
     destination_latitude: float | None = None
@@ -45,6 +47,8 @@ class TripQuoteRequest(BaseModel):
 class TripRequest(BaseModel):
     origin: str = Field(min_length=3, max_length=240)
     destination: str = Field(min_length=3, max_length=240)
+    # Direcciones adicionales en orden, después del destino (hasta 3 más: 4 en total).
+    extra_destinations: list[str] = Field(default_factory=list, max_length=3)
     passenger: str = Field(default="Pasajero de prueba", min_length=2, max_length=120)
     whatsapp_user: str = Field(default="web-test", min_length=2, max_length=120)
     source: str | None = Field(default=None, max_length=20)
