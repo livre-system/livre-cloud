@@ -1278,10 +1278,37 @@ def driver_trip_route(
             except GeocodingError as exc:
                 raise HTTPException(status_code=409, detail="No se pudo ubicar una dirección del viaje para trazar la ruta") from exc
     origin, destination = points
-    try:
-        route = route_geometry(origin, destination)
-    except GeocodingError as exc:
-        raise HTTPException(status_code=502, detail="No se pudo calcular la ruta vial") from exc
+    # Viaje con paradas (pasajero las agregó desde la app o WhatsApp): el trazo
+    # pasa por cada parada en orden, antes del destino final.
+    waypoints = []
+    if phase == "trip":
+        cur.execute(
+            """SELECT address, latitude, longitude FROM livre_trip_stops
+               WHERE trip_id = %s ORDER BY position""",
+            (trip_id,),
+        )
+        for stop in cur.fetchall():
+            point = {"latitude": stop["latitude"], "longitude": stop["longitude"]}
+            if any(value is None for value in point.values()):
+                try:
+                    point = geocode_address(stop["address"])
+                except GeocodingError as exc:
+                    raise HTTPException(status_code=409, detail="No se pudo ubicar una parada del viaje para trazar la ruta") from exc
+            waypoints.append(point)
+    chain = [origin, *waypoints, destination]
+    coordinates: list = []
+    distance_km = 0.0
+    duration_min = 0.0
+    for start, end in zip(chain, chain[1:]):
+        try:
+            leg = route_geometry(start, end)
+        except GeocodingError as exc:
+            raise HTTPException(status_code=502, detail="No se pudo calcular la ruta vial") from exc
+        leg_coordinates = leg["coordinates"]
+        coordinates.extend(leg_coordinates if not coordinates else leg_coordinates[1:])
+        distance_km += float(leg["distance_km"])
+        duration_min += float(leg["duration_min"])
+    route = {"coordinates": coordinates, "distance_km": distance_km, "duration_min": duration_min}
     return {"trip_id": trip_id, "phase": phase, **route}
 
 
