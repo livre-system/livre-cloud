@@ -58,3 +58,68 @@ def driver_commission_run(
             return {"items": [], "detail": "Hoy no es día de aviso (1 o 16). Indicá period_start y period_end."}
         start, end = period
     return run_period(start, end, dry_run=dry_run)
+
+
+@router.get("/diagnostics")
+def driver_commission_diagnostics(
+    period_start: str = Query(default="2026-12-01", max_length=10),
+    period_end: str = Query(default="2026-12-15", max_length=10),
+    user: dict = Depends(_require_crm_operator),
+):
+    """Solo lectura: qué datos faltan para que la comisión llegue a los propietarios."""
+    start = date.fromisoformat(period_start)
+    end = date.fromisoformat(period_end)
+    begin = datetime(start.year, start.month, start.day, tzinfo=BA_TZ)
+    stop = datetime(end.year, end.month, end.day, tzinfo=BA_TZ)
+    from datetime import timedelta
+    stop = stop + timedelta(days=1)
+    with get_cursor() as db:
+        db.execute("SELECT COUNT(*) AS n FROM livre_driver_accounts")
+        drivers = db.fetchone()["n"]
+        db.execute("SELECT COUNT(DISTINCT driver_user_id) AS n FROM livre_vehicle_driver_assignments WHERE active")
+        drivers_with_vehicle = db.fetchone()["n"]
+        db.execute("SELECT COUNT(*) AS n FROM livre_crm_vehicles")
+        vehicles = db.fetchone()["n"]
+        db.execute("SELECT COUNT(*) AS n FROM livre_crm_vehicles WHERE owner_id IS NOT NULL")
+        vehicles_with_owner = db.fetchone()["n"]
+        db.execute("SELECT COUNT(*) AS n FROM livre_crm_vehicle_owners")
+        owners = db.fetchone()["n"]
+        db.execute("SELECT COUNT(*) AS n FROM livre_crm_vehicle_owners WHERE COALESCE(phone, '') <> ''")
+        owners_with_phone = db.fetchone()["n"]
+        db.execute(
+            """SELECT COUNT(*) AS n FROM livi_trips
+               WHERE status = 'completed' AND service_type_id = '1'
+                 AND COALESCE(updated_at, created_at) >= %s AND COALESCE(updated_at, created_at) < %s""",
+            (begin, stop),
+        )
+        premium_completed = db.fetchone()["n"]
+        db.execute(
+            """SELECT COUNT(*) AS n FROM livi_trips
+               WHERE status = 'completed' AND service_type_id = '1'
+                 AND assigned_driver_user_id IS NOT NULL
+                 AND COALESCE(updated_at, created_at) >= %s AND COALESCE(updated_at, created_at) < %s""",
+            (begin, stop),
+        )
+        with_driver = db.fetchone()["n"]
+        db.execute(
+            """SELECT COUNT(*) AS n FROM livi_trips t
+               WHERE t.status = 'completed' AND t.service_type_id = '1'
+                 AND COALESCE(t.updated_at, t.created_at) >= %s AND COALESCE(t.updated_at, t.created_at) < %s
+                 AND (t.vehicle_id IS NOT NULL OR EXISTS (
+                      SELECT 1 FROM livre_vehicle_driver_assignments a
+                      WHERE a.driver_user_id = t.assigned_driver_user_id AND a.active))""",
+            (begin, stop),
+        )
+        with_vehicle_link = db.fetchone()["n"]
+    return {
+        "period": [period_start, period_end],
+        "drivers_accounts": drivers,
+        "drivers_with_active_vehicle": drivers_with_vehicle,
+        "vehicles": vehicles,
+        "vehicles_with_owner": vehicles_with_owner,
+        "owners": owners,
+        "owners_with_phone": owners_with_phone,
+        "premium_completed_trips": premium_completed,
+        "premium_trips_with_driver": with_driver,
+        "premium_trips_with_vehicle_link": with_vehicle_link,
+    }
