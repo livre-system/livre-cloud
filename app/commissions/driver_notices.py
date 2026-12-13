@@ -75,8 +75,8 @@ def _bounds(start: date, end: date) -> tuple[datetime, datetime]:
 def build_owner_summaries(start: date, end: date) -> list[dict]:
     """Comisión por propietario: 15% de los viajes Premium completados de los vehículos de cada propietario.
 
-    El vehículo del viaje es el que tiene asignado el chofer (primero el principal, activo).
-    Si el viaje ya tiene vehículo o propietario cargado, se usa ese.
+    El vehículo del viaje es el del chofer: primero la asignación activa (principal), y si no hay,
+    la patente de livre_driver_vehicles cruzada con el CRM. Si el viaje ya tiene vehículo o propietario, se usa ese.
     """
     begin, stop = _bounds(start, end)
     with get_cursor() as cur:
@@ -95,7 +95,15 @@ def build_owner_summaries(start: date, end: date) -> list[dict]:
                 ORDER BY a.is_primary DESC, a.assigned_at DESC
                 LIMIT 1
             ) pa ON TRUE
-            JOIN livre_crm_vehicles v ON v.id = COALESCE(t.vehicle_id, pa.vehicle_id)
+            LEFT JOIN LATERAL (
+                SELECT cv.id AS vehicle_id
+                FROM livre_driver_vehicles dv
+                JOIN livre_crm_vehicles cv ON UPPER(cv.plate) = UPPER(dv.vehicle_label)
+                WHERE dv.driver_user_id = t.assigned_driver_user_id
+                ORDER BY dv.is_primary DESC, dv.updated_at DESC
+                LIMIT 1
+            ) lv ON TRUE
+            JOIN livre_crm_vehicles v ON v.id = COALESCE(t.vehicle_id, pa.vehicle_id, lv.vehicle_id)
             JOIN livre_crm_vehicle_owners o ON o.id = COALESCE(t.owner_id, v.owner_id)
             WHERE t.status = 'completed'
               AND t.service_type_id = '1'
