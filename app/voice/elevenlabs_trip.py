@@ -811,8 +811,47 @@ def _trip_status_message(trip: dict) -> str:
     return messages.get(str(trip.get("status")), "Estamos actualizando tu viaje.")
 
 
-def _run_local_quote(origen: str, destino: str, coordinates: dict | None = None) -> dict:
+def _extra_destinations_from(body: dict, parameters: dict, data: dict) -> list[str]:
+    raw = parameters.get("extra_destinations") or body.get("extra_destinations") or data.get("extra_destinations") or []
+    if isinstance(raw, str):
+        raw = [raw]
+    cleaned = [str(value or "").strip() for value in raw if str(value or "").strip()]
+    return cleaned[:3]
+
+
+def _run_multi_stop_quote(origen: str, destino: str, extras: list[str]) -> dict:
+    """Suma la tarifa de cada tramo (origen → destino → extra 1 → …)."""
+    addresses = [origen, destino, *extras]
+    legs = [_run_local_quote(start, end) for start, end in zip(addresses, addresses[1:])]
+    for leg in legs:
+        if leg.get("error"):
+            return leg
+    totals: dict[str, dict] = {}
+    for leg in legs:
+        for option in leg["options"]:
+            key = str(option.get("transportTypeId"))
+            if key not in totals:
+                totals[key] = {**option}
+                totals[key]["price"] = Decimal("0")
+                if "pricePointToPoint" in option:
+                    totals[key]["pricePointToPoint"] = Decimal("0")
+            totals[key]["price"] = Decimal(str(totals[key]["price"])) + Decimal(str(option["price"]))
+            if "pricePointToPoint" in totals[key]:
+                totals[key]["pricePointToPoint"] = Decimal(str(totals[key]["pricePointToPoint"])) + Decimal(str(option.get("pricePointToPoint", option["price"])))
+    options = list(totals.values())
+    return {
+        "price": next(item["price"] for item in options if str(item["transportTypeId"]) == "2"),
+        "options": options,
+        "locations": {"origin": legs[0]["locations"]["origin"], "destination": legs[-1]["locations"]["destination"]},
+        "distance_km": sum(Decimal(str(leg["distance_km"])) for leg in legs),
+        "source": "livre_quote_profiles_multi_stop",
+    }
+
+
+def _run_local_quote(origen: str, destino: str, coordinates: dict | None = None, extras: list[str] | None = None) -> dict:
     """Cotiza con perfiles propios de Livre; no consulta proveedores externos."""
+    if extras:
+        return _run_multi_stop_quote(origen, destino, extras)
     try:
         if coordinates and all(key in coordinates for key in ("origin_latitude", "origin_longitude", "destination_latitude", "destination_longitude")):
             origin = {"latitude": float(coordinates["origin_latitude"]), "longitude": float(coordinates["origin_longitude"]), "formatted_address": origen}
@@ -1053,7 +1092,8 @@ async def elevenlabs_quote(request: Request):
     if not destino:
         return {"result": "Error: el destino no puede estar vacío."}
 
-    quote = _run_local_quote(origen, destino, body)
+    extras = _extra_destinations_from(body, parameters, data)
+    quote = _run_local_quote(origen, destino, body, extras)
     if quote.get("error"):
         error_message = str(quote["error"])
         if "ambig" in error_message.lower():
@@ -1410,6 +1450,11 @@ async def elevenlabs_trip(request: Request):
     if not destino:
         log.warning("[ELEVEN TRIP] destino vacío")
         return {"result": "Error: el destino no puede estar vacío."}
+    # Varias direcciones: las intermedias son paradas en orden y el último es el destino final.
+    trip_extras = _extra_destinations_from(body, parameters, data)
+    stop_addresses = [destino, *trip_extras[:-1]] if trip_extras else []
+    if trip_extras:
+        destino = trip_extras[-1]
 
     if not conversation_id:
         log.warning("[ELEVEN TRIP] sin conversation_id — generando uno de fallback")
@@ -1506,7 +1551,7 @@ async def elevenlabs_trip(request: Request):
             )
             quote = {"options": quote_options}
         else:
-            quote = _run_local_quote(origen, destino)
+            quote = _run_local_quote(origen, destino, None, _extra_destinations_from(body, parameters, data))
             if quote.get("error"):
                 raise RuntimeError(f"No se pudo reconstruir la cotización confirmada: {quote['error']}")
             selected = next(
@@ -1572,6 +1617,18 @@ async def elevenlabs_trip(request: Request):
             conversation_id, quote_id or "missing", service_type_id, passenger_name, e, exc_info=True,
         )
         raise HTTPException(status_code=500, detail="No se pudo guardar el viaje")
+
+    if stop_addresses:
+        try:
+            from app.core.database import get_cursor as _get_cursor
+            with _get_cursor() as stops_cur:
+                for position, address in enumerate(stop_addresses, start=1):
+                    stops_cur.execute(
+                        "INSERT INTO livre_trip_stops (trip_id, position, address) VALUES (%s, %s, %s)",
+                        (trip_id, position, address),
+                    )
+        except Exception as exc:
+            log.error("[ELEVEN TRIP] no se pudieron guardar las paradas trip_id=%s: %s", trip_id, exc, exc_info=True)
 
     # El viaje ya existe: las operaciones secundarias no deben convertir una
     # reserva válida en un error ni hacer que ElevenLabs reinicie el flujo.
