@@ -16,7 +16,7 @@ import httpx
 import json
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request, Response
 
-from app.core.database import get_cursor_dep
+from app.core.database import get_cursor, get_cursor_dep
 from app.core.jwt import optional_auth, require_auth, require_driver
 from app.crm.router import _require_crm_operator
 from app.core.rate_limit import client_key, gps_limiter, trip_action_limiter
@@ -209,7 +209,52 @@ def geocode_suggestions_for_dashboard(address: str):
 def quote_trip(payload: TripQuoteRequest, request: Request):
     """Calcula el importe con la tarifa vigente sin crear un viaje."""
     trip_action_limiter.check(client_key(request, "trip-quote"))
+    if _clean_extra_destinations(payload.extra_destinations):
+        return compute_multi_stop_quote(payload)
     return compute_trip_quote(payload)
+
+
+def _clean_extra_destinations(values: list[str] | None) -> list[str]:
+    cleaned = [(value or "").strip() for value in (values or [])]
+    cleaned = [value for value in cleaned if value]
+    for value in cleaned:
+        if len(value) < 3 or len(value) > 240:
+            raise HTTPException(status_code=422, detail="Cada dirección tiene que tener entre 3 y 240 caracteres")
+    return cleaned
+
+
+def compute_multi_stop_quote(payload: "TripQuoteRequest") -> dict:
+    """Suma la tarifa de cada tramo (origen → destino → extra 1 → …) con el mismo motor de cotización."""
+    extras = _clean_extra_destinations(payload.extra_destinations)
+    addresses = [payload.origin.strip(), payload.destination.strip(), *extras]
+    if len({a.casefold() for a in addresses}) < len(addresses):
+        raise HTTPException(status_code=422, detail="Hay direcciones repetidas en el recorrido")
+    legs = [
+        compute_trip_quote(TripQuoteRequest(origin=start, destination=end))
+        for start, end in zip(addresses, addresses[1:])
+    ]
+    option_totals: dict[str, dict] = {}
+    for leg in legs:
+        for option in leg["options"]:
+            key = str(option["service_type_id"])
+            if key not in option_totals:
+                option_totals[key] = {**option, "fare": 0.0}
+            option_totals[key]["fare"] = round(option_totals[key]["fare"] + float(option["fare"]), 2)
+    options = list(option_totals.values())
+    default_id = str(legs[0]["service_type_id"])
+    chosen = next((o for o in options if str(o["service_type_id"]) == default_id), options[0])
+    return {
+        "fare": float(chosen["fare"]),
+        "currency": "ARS",
+        "service_type_id": int(chosen["service_type_id"]),
+        "options": options,
+        "distance_km": round(sum(float(leg["distance_km"] or 0) for leg in legs), 2),
+        "origin": legs[0]["origin"],
+        "destination": legs[-1]["destination"],
+        "locations": {"origin": legs[0]["locations"]["origin"], "destination": legs[-1]["locations"]["destination"]},
+        "route": None,
+        "stops": [leg["destination"] for leg in legs[:-1]],
+    }
 
 
 def compute_trip_quote(payload: TripQuoteRequest):
@@ -283,9 +328,14 @@ def request_trip(payload: TripRequest, request: Request, cur=Depends(get_cursor_
     if user and "driver" in (user.get("roles") or []):
         raise HTTPException(status_code=403, detail="Una cuenta de conductor no puede pedir viajes")
     origin = payload.origin.strip()
-    destination = payload.destination.strip()
+    extras = _clean_extra_destinations(payload.extra_destinations)
+    # Con varias direcciones: las intermedias se guardan como paradas (en orden) y el último es el destino final.
+    stop_addresses = [payload.destination.strip(), *extras[:-1]] if extras else []
+    destination = extras[-1] if extras else payload.destination.strip()
     if origin.casefold() == destination.casefold():
         raise HTTPException(status_code=422, detail="El origen y el destino deben ser distintos")
+    if len({a.casefold() for a in [origin, *stop_addresses, destination]}) < len(stop_addresses) + 2:
+        raise HTTPException(status_code=422, detail="Hay direcciones repetidas en el recorrido")
     try:
         coordinate_values = (
             payload.origin_latitude,
@@ -293,7 +343,7 @@ def request_trip(payload: TripRequest, request: Request, cur=Depends(get_cursor_
             payload.destination_latitude,
             payload.destination_longitude,
         )
-        if all(value is not None for value in coordinate_values):
+        if all(value is not None for value in coordinate_values) and not extras:
             coordinates = {
                 "origen_latitude": payload.origin_latitude,
                 "origen_longitude": payload.origin_longitude,
@@ -379,6 +429,13 @@ def request_trip(payload: TripRequest, request: Request, cur=Depends(get_cursor_
     if passenger_account_id and debt_settled > 0:
         from app.mobility.trip_stops import attach_stop_debt_to_trip
         attach_stop_debt_to_trip(str(passenger_account_id), trip_id)
+    if stop_addresses:
+        with get_cursor() as stops_cur:
+            for position, address in enumerate(stop_addresses, start=1):
+                stops_cur.execute(
+                    "INSERT INTO livre_trip_stops (trip_id, position, address) VALUES (%s, %s, %s)",
+                    (trip_id, position, address),
+                )
     store_route_distance(trip_id, origin, destination, passenger_account_id)
     passenger_url = os.getenv("PASSENGER_APP_URL", "https://livre-pasajeros-production.up.railway.app")
     tracking_url = f"{passenger_url.rstrip('/')}?token={quote(tracking_token)}"
