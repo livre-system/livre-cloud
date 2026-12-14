@@ -316,6 +316,26 @@ def _delete_outbound_conversation(conversation_id: str) -> None:
     log.info("[ELEVEN OUTBOUND] conversación purgada conversation_id=%s status=%s", conversation_id, response.status_code)
 
 
+def _tracking_param_text(trip: dict, tracking_url: str) -> str:
+    """Arma el texto del parámetro: apellido, auto, color y patente, y después el link."""
+    name = " ".join(str(trip.get("tracking_driver_name") or "").split())
+    surname = name.split(" ")[-1] if name else ""
+    model = str(trip.get("tracking_vehicle_model") or "").strip()
+    color = str(trip.get("tracking_vehicle_color") or "").strip()
+    plate = str(trip.get("tracking_plate") or "").strip()
+    car = " ".join(part for part in (model, color) if part)
+    details = []
+    if surname:
+        details.append(f"Tu chofer es {surname}")
+    if car:
+        details.append(f"auto {car}")
+    if plate:
+        details.append(f"patente {plate}")
+    if not details:
+        return tracking_url
+    return ", ".join(details) + f". Seguimiento: {tracking_url}"
+
+
 def send_tracking_message(trip: dict) -> str:
     """Envía la plantilla aprobada tracking_link al pasajero por WhatsApp.
 
@@ -363,7 +383,8 @@ def send_tracking_message(trip: dict) -> str:
 
 
     # La plantilla tracking_link tiene {{1}} en el cuerpo del mensaje.
-    # El parámetro es la URL de tracking como texto plano.
+    # El parámetro lleva los datos del chofer y, al final, la URL de tracking.
+    tracking_param = _tracking_param_text(trip, tracking_url)
     payload = {
         "whatsapp_phone_number_id": ELEVENLABS_WHATSAPP_PHONE_NUMBER_ID,
         "whatsapp_user_id": recipient,
@@ -372,7 +393,7 @@ def send_tracking_message(trip: dict) -> str:
         "template_params": [
             {
                 "type": "body",
-                "parameters": [{"type": "text", "text": tracking_url}],
+                "parameters": [{"type": "text", "text": tracking_param}],
             }
         ],
         "agent_id": ELEVENLABS_AGENT_ID,
