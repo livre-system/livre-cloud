@@ -1164,6 +1164,7 @@ def driver_trips(cur=Depends(get_cursor_dep), user: dict = Depends(require_drive
                     SELECT 1 FROM livre_driver_accounts active_driver
                     WHERE active_driver.user_id = %s
                       AND active_driver.active = TRUE
+                      AND active_driver.operational_status <> 'out_of_service'
                 )
                 AND t.status IN ('scheduled', 'searching')
                 AND t.assigned_driver_user_id IS NULL
@@ -1835,6 +1836,10 @@ def driver_update_status(
     except HTTPException:
         if payload.status not in {"assigned", "arriving"}:
             raise
+        cur.execute("SELECT operational_status FROM livre_driver_accounts WHERE user_id = %s", (user["id"],))
+        driver_state = cur.fetchone()
+        if driver_state and driver_state["operational_status"] == "out_of_service":
+            raise HTTPException(status_code=409, detail="Estás fuera de servicio: no podés tomar viajes")
         cur.execute("SELECT status FROM livi_trips WHERE id = %s FOR UPDATE", (trip_id,))
         claim = cur.fetchone()
         if not claim or claim["status"] not in {"scheduled", "searching", "assigned"}:
