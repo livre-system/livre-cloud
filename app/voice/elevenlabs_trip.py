@@ -192,10 +192,10 @@ def _tracking_url(token: str | None) -> str | None:
     return f"{TRACKING_BASE_URL}/?token={token}" if token else None
 
 
-def _driver_first_name(name: str | None) -> str | None:
-    """Al pasajero solo se le informa el nombre del conductor, nunca el apellido."""
+def _first_name(name: str | None) -> str:
+    """Pasajeros y choferes se identifican solo por el primer nombre."""
     parts = str(name or "").split()
-    return parts[0] if parts else None
+    return parts[0] if parts else ""
 
 
 def resolve_service_type_id(explicit_id: str | None, label: str, selected_fare, options: list[dict] | None) -> str | None:
@@ -317,16 +317,15 @@ def _delete_outbound_conversation(conversation_id: str) -> None:
 
 
 def _tracking_param_text(trip: dict, tracking_url: str) -> str:
-    """Arma el texto del parámetro: apellido, auto, color y patente, y después el link."""
-    name = " ".join(str(trip.get("tracking_driver_name") or "").split())
-    surname = name.split(" ")[-1] if name else ""
+    """Arma el texto del parámetro: nombre del chofer, auto, color y patente, y después el link."""
+    first_name = _first_name(trip.get("tracking_driver_name"))
     model = str(trip.get("tracking_vehicle_model") or "").strip()
     color = str(trip.get("tracking_vehicle_color") or "").strip()
     plate = str(trip.get("tracking_plate") or "").strip()
     car = " ".join(part for part in (model, color) if part)
     details = []
-    if surname:
-        details.append(f"Tu chofer es {surname}")
+    if first_name:
+        details.append(f"Tu chofer es {first_name}")
     if car:
         details.append(f"auto {car}")
     if plate:
@@ -928,7 +927,7 @@ def _saved_passenger_name(phone: str, whatsapp_user: str) -> str:
                 (phone_digits,) * 6,
             )
             row = cur.fetchone()
-            return str(row.get("passenger_name") or "").strip() if row else ""
+            return _first_name(row.get("passenger_name")) if row else ""
     except Exception:
         log.exception("[PASSENGER NAME] no se pudo recuperar nombre del pasajero")
         return ""
@@ -1176,7 +1175,7 @@ async def elevenlabs_trip_status(request: Request):
     if not trip:
         return {"result": "No encontré un viaje activo para este pasajero."}
 
-    driver = _driver_first_name(trip.get("tracking_driver_name"))
+    driver = _first_name(trip.get("tracking_driver_name")) or None
     vehicle_parts = [
         trip.get("tracking_vehicle_model"),
         trip.get("tracking_vehicle_color"),
@@ -1258,7 +1257,7 @@ def passenger_tracking(tracking_token: str):
     if not trip:
         raise HTTPException(status_code=404, detail="Seguimiento no encontrado")
 
-    driver = _driver_first_name(trip.get("tracking_driver_name"))
+    driver = _first_name(trip.get("tracking_driver_name")) or None
     vehicle_parts = [
         trip.get("tracking_vehicle_model"),
         trip.get("tracking_vehicle_color"),
