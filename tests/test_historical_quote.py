@@ -184,3 +184,38 @@ def test_routes_api_returns_street_distance_in_km(monkeypatch):
     ) == 2.572
     assert seen["url"].endswith("computeRoutes")
     assert seen["headers"]["X-Goog-FieldMask"] == "routes.distanceMeters"
+
+
+def test_missing_house_number_uses_nearby_number(monkeypatch):
+    monkeypatch.setattr(google_maps, "GOOGLE_MAPS_API_KEY", "configured")
+
+    class Response:
+        def __init__(self, url):
+            self.url = url
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            if "Terrada+125" in self.url:
+                return {"status": "OK", "results": [{"formatted_address": "Terrada 125, B8000 Bahía Blanca", "geometry": {"location": {"lat": -38.72, "lng": -62.27}}}]}
+            return {"status": "OK", "results": [{"formatted_address": "Terrada, B8000 Bahía Blanca", "geometry": {"location": {"lat": -38.0, "lng": -62.0}}}]}
+
+    monkeypatch.setattr("httpx.get", lambda url, *args, **kwargs: Response(url))
+
+    def nominatim_fails(address):
+        raise RuntimeError("sin resultado")
+
+    monkeypatch.setattr("app.integrations.nominatim.geocode_address", nominatim_fails)
+
+    result = google_maps.geocode_address("Terrada 123, Bahía Blanca")
+    assert result["latitude"] == -38.72
+    assert result["formatted_address"] == "Terrada 123, Bahía Blanca"
+
+
+def test_ambiguous_results_keep_the_one_with_requested_number():
+    data = {"status": "OK", "results": [
+        {"formatted_address": "Terrada 123, Bahía Blanca", "geometry": {"location": {"lat": -38.7, "lng": -62.2}}},
+        {"formatted_address": "Terrada, Bahía Blanca", "geometry": {"location": {"lat": -38.0, "lng": -62.0}}},
+    ]}
+    assert google_maps.parse_geocode_response(data, "Terrada 123")["latitude"] == -38.7
