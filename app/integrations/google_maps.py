@@ -1,5 +1,6 @@
 """Geocodificación y distancia vial para cotizaciones locales."""
 
+import logging
 import os
 import re
 from urllib.parse import quote_plus
@@ -8,6 +9,8 @@ GOOGLE_MAPS_API_KEY = os.getenv("GOOGLE_MAPS_API_KEY", "")
 GOOGLE_GEOCODING_URL = "https://maps.googleapis.com/maps/api/geocode/json"
 GOOGLE_ROUTES_URL = "https://routes.googleapis.com/directions/v2:computeRoutes"
 OSRM_ROUTE_URL = "https://router.project-osrm.org/route/v1/driving"
+
+log = logging.getLogger(__name__)
 
 
 class GeocodingError(RuntimeError):
@@ -23,11 +26,17 @@ def parse_geocode_response(data: dict, requested_address: str = "") -> dict:
         raise GeocodingError("dirección no encontrada")
     if status != "OK":
         raise GeocodingError(f"error de geocodificación: {status or 'desconocido'}")
+    requested_number = re.search(r"\b(\d{1,5})\b", requested_address or "")
     if len(results) != 1:
-        raise GeocodingError("resultados ambiguos para la dirección")
+        # Varios resultados: sirve si uno solo tiene la altura pedida.
+        if requested_number:
+            same = [r for r in results if re.search(rf"\b{requested_number.group(1)}\b", r.get("formatted_address", ""))]
+            if len(same) == 1:
+                results = same
+        if len(results) != 1:
+            raise GeocodingError("resultados ambiguos para la dirección")
 
     result = results[0]
-    requested_number = re.search(r"\b(\d{1,5})\b", requested_address or "")
     returned_number = re.search(r"\b(\d{1,5})\b", result.get("formatted_address", ""))
     if requested_number and not returned_number:
         raise GeocodingError("el mapa no confirmó la altura solicitada")
@@ -69,9 +78,47 @@ def geocode_address(address: str) -> dict:
         try:
             return nominatim_geocode(address)
         except Exception:
-            raise exc
+            pass
+        nearby = _geocode_nearby_number(address)
+        if nearby:
+            return nearby
+        log.info("geocode_failed reason=%s", exc)
+        raise exc
     except Exception as exc:
         raise GeocodingError(f"no se pudo geocodificar la dirección: {exc}") from exc
+
+
+# Alturas vecinas (misma vereda primero) para cuando el mapa no tiene cargado
+# ese número exacto: la cuadra es la misma, la diferencia es de pocos metros.
+_NEARBY_OFFSETS = (2, -2, 4, -4, 6, -6, 10, -10)
+
+
+def _geocode_nearby_number(address: str) -> dict | None:
+    match = re.search(r"\b(\d{1,5})\b", address or "")
+    if not match:
+        return None
+    number = int(match.group(1))
+    import httpx
+
+    for offset in _NEARBY_OFFSETS:
+        candidate_number = number + offset
+        if candidate_number <= 0:
+            continue
+        candidate = address[:match.start(1)] + str(candidate_number) + address[match.end(1):]
+        query = f"{candidate}, Bahía Blanca, Buenos Aires, Argentina"
+        try:
+            response = httpx.get(
+                f"{GOOGLE_GEOCODING_URL}?address={quote_plus(query)}&language=es&region=ar&key={GOOGLE_MAPS_API_KEY}",
+                timeout=10,
+            )
+            response.raise_for_status()
+            found = parse_geocode_response(response.json(), candidate)
+        except Exception:
+            continue
+        log.info("geocode_nearby requested=%s used_offset=%s", number, offset)
+        # Se conserva la dirección que escribió el pasajero.
+        return {**found, "formatted_address": address, "approximate": True}
+    return None
 
 
 def geocode_suggestions(address: str) -> list[dict]:
