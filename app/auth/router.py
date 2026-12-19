@@ -1,9 +1,9 @@
 import uuid
 import bcrypt
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel
 from app.core.database import get_cursor
-from app.core.jwt import create_token, require_auth
+from app.core.jwt import create_token, decode_token_for_refresh, require_auth
 from app.core.rate_limit import client_key, driver_login_limiter, login_limiter
 from app.core.config import FIREBASE_PROJECT_ID
 
@@ -246,6 +246,46 @@ def login_driver(body: LoginBody, request: Request):
 
     token = create_token(id=user["id"], name=user["name"], email=user["username"], device_id=device_id, roles=roles)
     return {"token": token, "user": {"id": user["id"], "username": user["username"], "name": user["name"], "roles": roles}}
+
+
+DRIVER_REFRESH_GRACE_SECONDS = 7 * 24 * 3600
+
+
+@router.post("/driver/refresh")
+def refresh_driver_token(authorization: str | None = Header(default=None)):
+    """Renueva el token del chofer mientras su sesión de dispositivo siga activa.
+
+    La app Android lo llama sola para que el GPS no se corte cuando vence el
+    token. Revocar la sesión del dispositivo sigue cortando el acceso.
+    """
+    if not authorization:
+        raise HTTPException(status_code=401, detail="Token requerido")
+    payload = decode_token_for_refresh(authorization.removeprefix("Bearer ").strip(), DRIVER_REFRESH_GRACE_SECONDS)
+    user_id = payload.get("sub")
+    device_id = (payload.get("device_id") or "").strip()
+    if "driver" not in (payload.get("roles") or []) or not user_id or not device_id:
+        raise HTTPException(status_code=401, detail="Sesión de conductor inválida")
+    with get_cursor() as cur:
+        cur.execute(
+            """SELECT u.id, u.name, u.username
+               FROM livre_users u
+               JOIN livre_driver_accounts a ON a.user_id = u.id
+               JOIN livre_driver_device_sessions s ON s.user_id = u.id
+               WHERE u.id = %s AND s.device_id = %s AND s.active = TRUE AND a.active = TRUE""",
+            [user_id, device_id],
+        )
+        user = cur.fetchone()
+        if not user:
+            raise HTTPException(status_code=401, detail="Sesión de dispositivo revocada")
+        cur.execute(
+            "UPDATE livre_driver_device_sessions SET last_seen_at = NOW() WHERE user_id = %s AND device_id = %s AND active = TRUE",
+            [user_id, device_id],
+        )
+        roles = _roles_for_user(cur, user["id"])
+    if "driver" not in roles:
+        raise HTTPException(status_code=401, detail="Sesión de conductor inválida")
+    token = create_token(id=user["id"], name=user["name"], email=user["username"], device_id=device_id, roles=roles)
+    return {"token": token}
 
 
 @router.post("/login")
