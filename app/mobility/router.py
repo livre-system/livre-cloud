@@ -391,6 +391,20 @@ def request_trip(payload: TripRequest, request: Request, cur=Depends(get_cursor_
                 detail=f"Ya tenés un viaje abierto ({open_trip['origen']} → {open_trip['destino']}). Terminálo o cancelalo antes de pedir otro.",
             )
 
+    contact_phone = "".join(ch for ch in str(payload.passenger_phone or "") if ch.isdigit() or ch == "+")
+    if len("".join(ch for ch in contact_phone if ch.isdigit())) < 8:
+        contact_phone = ""
+    if not contact_phone and passenger_account_id:
+        try:
+            with get_cursor() as phone_cur:
+                phone_cur.execute("SELECT phone FROM livre_passenger_phones WHERE user_id = %s LIMIT 1", (passenger_account_id,))
+                row = phone_cur.fetchone()
+            contact_phone = str((row or {}).get("phone") or "")
+        except Exception:
+            log.warning("[TRIP REQUEST] No se pudo leer el teléfono de la cuenta", exc_info=True)
+    if not contact_phone and sum(ch.isdigit() for ch in passenger_identity) >= 8 and not any(ch.isalpha() for ch in passenger_identity):
+        contact_phone = passenger_identity
+
     # Deudas chicas por paradas anteriores (< $50) se suman a este viaje.
     debt_settled = Decimal("0")
     if passenger_account_id:
@@ -402,7 +416,7 @@ def request_trip(payload: TripRequest, request: Request, cur=Depends(get_cursor_
             origen=origin,
             destino=destination,
             whatsapp_user=passenger_identity,
-            whatsapp_phone="",
+            whatsapp_phone=contact_phone,
             user_id=None,
             service_type_id=str(payload.service_type_id or "2"),
             fare=float(Decimal(str(payload.fare)) + debt_settled),

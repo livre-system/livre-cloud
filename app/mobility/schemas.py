@@ -51,6 +51,8 @@ class TripRequest(BaseModel):
     extra_destinations: list[str] = Field(default_factory=list, max_length=3)
     passenger: str = Field(default="Pasajero de prueba", min_length=2, max_length=120)
     whatsapp_user: str = Field(default="web-test", min_length=2, max_length=120)
+    # Teléfono de contacto que el pasajero deja en la app (para que el conductor pueda llamarlo).
+    passenger_phone: str | None = Field(default=None, max_length=40)
     source: str | None = Field(default=None, max_length=20)
     fare: Decimal = Field(gt=0)
     service_type_id: int | None = Field(default=None, ge=1)
