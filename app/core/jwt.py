@@ -28,6 +28,22 @@ def decode_token(token: str) -> dict:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token inválido")
 
 
+def decode_token_for_refresh(token: str, grace_seconds: int) -> dict:
+    """Valida la firma y acepta un token vencido hace menos de `grace_seconds`.
+
+    Solo se usa para renovar la sesión de un chofer: el teléfono puede quedar
+    apagado o sin señal cuando vence el token y no debe perder el GPS por eso.
+    """
+    try:
+        payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM], options={"verify_exp": False})
+    except jwt.InvalidTokenError:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token inválido")
+    exp = payload.get("exp")
+    if not isinstance(exp, (int, float)) or exp + grace_seconds < datetime.now(timezone.utc).timestamp():
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token expirado")
+    return payload
+
+
 def require_auth(authorization: str | None = Header(default=None)) -> dict:
     if not authorization:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token requerido")
