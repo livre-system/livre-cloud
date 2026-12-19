@@ -46,7 +46,11 @@ def optional_auth(authorization: str | None = Header(default=None)) -> dict | No
     """Read an optional passenger session without making guest flows fail."""
     if not authorization:
         return None
-    return require_auth(authorization)
+    try:
+        return require_auth(authorization)
+    except HTTPException:
+        # Una sesión vencida o inválida no debe impedir pedir un viaje como invitado.
+        return None
 
 
 def require_driver(user: dict = Depends(require_auth)) -> dict:
