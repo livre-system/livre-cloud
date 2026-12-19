@@ -1191,6 +1191,15 @@ def driver_trips(cur=Depends(get_cursor_dep), user: dict = Depends(require_drive
                     WHERE excluded.trip_id = t.id
                       AND excluded.driver_user_id = %s
                 )
+                -- Un conductor con un viaje en curso no recibe ofertas nuevas.
+                AND NOT EXISTS (
+                    SELECT 1 FROM livi_trips busy
+                    WHERE busy.assigned_driver_user_id = %s
+                      AND (
+                          busy.status IN ('arriving', 'in_progress')
+                          OR (busy.status = 'assigned' AND busy.scheduled_at IS NULL)
+                      )
+                )
             )
             OR (
                 t.assigned_driver_user_id = %s
@@ -1204,7 +1213,7 @@ def driver_trips(cur=Depends(get_cursor_dep), user: dict = Depends(require_drive
         )
         ORDER BY t.created_at DESC
         """,
-        (user["id"], str(scheduled_lead_minutes), user["id"], user["id"], user["id"]),
+        (user["id"], str(scheduled_lead_minutes), user["id"], user["id"], user["id"], user["id"]),
     )
     rows = [dict(row) for row in cur.fetchall()]
     # Viajes viejos sin coordenadas: se geocodifican una vez y se guardan.
@@ -1854,6 +1863,15 @@ def driver_update_status(
         driver_state = cur.fetchone()
         if driver_state and driver_state["operational_status"] == "out_of_service":
             raise HTTPException(status_code=409, detail="Estás fuera de servicio: no podés tomar viajes")
+        cur.execute(
+            """SELECT 1 FROM livi_trips
+                WHERE assigned_driver_user_id = %s AND id <> %s
+                  AND (status IN ('arriving', 'in_progress') OR (status = 'assigned' AND scheduled_at IS NULL))
+                LIMIT 1""",
+            (user["id"], trip_id),
+        )
+        if cur.fetchone():
+            raise HTTPException(status_code=409, detail="Ya tenés un viaje en curso: terminalo antes de tomar otro")
         cur.execute("SELECT status FROM livi_trips WHERE id = %s FOR UPDATE", (trip_id,))
         claim = cur.fetchone()
         if not claim or claim["status"] not in {"scheduled", "searching", "assigned"}:
