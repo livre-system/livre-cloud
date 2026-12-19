@@ -263,11 +263,14 @@ def compute_trip_quote(payload: TripQuoteRequest):
     destination_text = payload.destination.strip()
     distance_km = None
     try:
-        if all(value is not None for value in (payload.origin_latitude, payload.origin_longitude, payload.destination_latitude, payload.destination_longitude)):
+        # Si el pasajero usó su ubicación (GPS), se usan esas coordenadas aunque el otro punto venga escrito.
+        if payload.origin_latitude is not None and payload.origin_longitude is not None:
             origin = {"latitude": payload.origin_latitude, "longitude": payload.origin_longitude, "formatted_address": origin_text}
-            destination = {"latitude": payload.destination_latitude, "longitude": payload.destination_longitude, "formatted_address": destination_text}
         else:
             origin = geocode_address(origin_text)
+        if payload.destination_latitude is not None and payload.destination_longitude is not None:
+            destination = {"latitude": payload.destination_latitude, "longitude": payload.destination_longitude, "formatted_address": destination_text}
+        else:
             destination = geocode_address(destination_text)
         # Toda dirección necesita localidad: Bahía Blanca, Cerri, Ingeniero White o Grünbein.
         locality_re = re.compile(r"bah[ií]a blanca|cerri|ingeniero white|gr[uü]nbein", re.IGNORECASE)
@@ -349,6 +352,15 @@ def request_trip(payload: TripRequest, request: Request, cur=Depends(get_cursor_
                 "origen_longitude": payload.origin_longitude,
                 "destino_latitude": payload.destination_latitude,
                 "destino_longitude": payload.destination_longitude,
+            }
+        elif payload.origin_latitude is not None and payload.origin_longitude is not None:
+            # Origen tomado del GPS del pasajero: sólo se ubica el destino escrito.
+            destination_geo = geocode_address(destination)
+            coordinates = {
+                "origen_latitude": payload.origin_latitude,
+                "origen_longitude": payload.origin_longitude,
+                "destino_latitude": destination_geo["latitude"],
+                "destino_longitude": destination_geo["longitude"],
             }
         else:
             coordinates = resolve_trip_coordinates(origin, destination)
