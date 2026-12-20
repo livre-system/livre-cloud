@@ -810,7 +810,10 @@ def _driver_trip_or_404(cur, trip_id: int, user: dict, include_terminal: bool = 
                    NULLIF(TRIM(CONCAT_WS(' ', NULLIF(passenger.first_name, ''), NULLIF(passenger.last_name, '-'))), ''),
                    NULLIF(t.passenger_name, ''), t.whatsapp_user
                ) AS passenger_name,
-               COALESCE(passenger.phone, t.whatsapp_phone) AS whatsapp_phone
+               COALESCE(
+                   CASE WHEN length(regexp_replace(COALESCE(t.whatsapp_phone, ''), '[^0-9]', '', 'g')) >= 8 THEN t.whatsapp_phone END,
+                   NULLIF(TRIM(passenger.phone), ''), t.whatsapp_phone
+               ) AS whatsapp_phone
         FROM livi_trips t
         LEFT JOIN LATERAL (
             SELECT p.first_name, p.last_name, p.phone
@@ -1173,7 +1176,10 @@ def driver_trips(cur=Depends(get_cursor_dep), user: dict = Depends(require_drive
                    NULLIF(TRIM(CONCAT_WS(' ', NULLIF(passenger.first_name, ''), NULLIF(passenger.last_name, '-'))), ''),
                    NULLIF(t.passenger_name, ''), t.whatsapp_user
                ) AS passenger_name,
-               COALESCE(passenger.phone, t.whatsapp_phone) AS whatsapp_phone
+               COALESCE(
+                   CASE WHEN length(regexp_replace(COALESCE(t.whatsapp_phone, ''), '[^0-9]', '', 'g')) >= 8 THEN t.whatsapp_phone END,
+                   NULLIF(TRIM(passenger.phone), ''), t.whatsapp_phone
+               ) AS whatsapp_phone
         FROM livi_trips t
         LEFT JOIN LATERAL (
             SELECT p.first_name, p.last_name, p.phone
@@ -1921,6 +1927,9 @@ def driver_update_status(
         trip = _driver_trip_or_404(cur, trip_id, user)
     if previous_status is None:
         previous_status = trip["status"]
+        # Doble toque en «Aceptar»: el viaje ya es de este conductor, no es un error.
+        if payload.status == "assigned" and previous_status in {"assigned", "arriving", "in_progress"}:
+            return _driver_trip(trip)
     allowed_transitions = {
         "assigned": {"arriving", "cancelled", "conflict"},
         "arriving": {"in_progress", "cancelled", "conflict"},
