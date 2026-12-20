@@ -201,7 +201,8 @@ def geocode_suggestions_for_dashboard(address: str):
     from app.integrations.google_maps import geocode_suggestions
     try:
         return {"suggestions": geocode_suggestions(address)}
-    except Exception:
+    except Exception as exc:
+        log.warning("geocode_suggestions_error %s", type(exc).__name__)
         return {"suggestions": []}
 
 

@@ -10,7 +10,7 @@ GOOGLE_GEOCODING_URL = "https://maps.googleapis.com/maps/api/geocode/json"
 GOOGLE_ROUTES_URL = "https://routes.googleapis.com/directions/v2:computeRoutes"
 OSRM_ROUTE_URL = "https://router.project-osrm.org/route/v1/driving"
 
-log = logging.getLogger(__name__)
+log = logging.getLogger("uvicorn.error")
 
 
 class GeocodingError(RuntimeError):
@@ -82,9 +82,10 @@ def geocode_address(address: str) -> dict:
         nearby = _geocode_nearby_number(address)
         if nearby:
             return nearby
-        log.info("geocode_failed reason=%s", exc)
+        log.warning("geocode_failed reason=%s", exc)
         raise exc
     except Exception as exc:
+        log.warning("geocode_google_error %s", str(exc).replace(GOOGLE_MAPS_API_KEY or "-", "***")[:300])
         raise GeocodingError(f"no se pudo geocodificar la dirección: {exc}") from exc
 
 
@@ -132,6 +133,9 @@ def geocode_suggestions(address: str) -> list[dict]:
         timeout=15,
     )
     response.raise_for_status()
+    google_status = (response.json() or {}).get("status")
+    if google_status not in ("OK", "ZERO_RESULTS"):
+        log.warning("geocode_suggestions_google_status=%s message=%s", google_status, str((response.json() or {}).get("error_message") or "")[:200])
     output = []
     for result in (response.json().get("results") or [])[:5]:
         location = (result.get("geometry") or {}).get("location") or {}
