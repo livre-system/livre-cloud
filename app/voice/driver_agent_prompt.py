@@ -20,6 +20,17 @@ Hablás con un conductor de Livre que se llama {{{{driver_first_name}}}}. Llamal
 {END_MARKER}"""
 
 
+def _log_voice_config(name: str, data: dict) -> None:
+    """Deja en el log la configuración de voz (sin datos sensibles) para comparar agentes."""
+    conv = data.get("conversation_config") or {}
+    tts = conv.get("tts") or {}
+    keep = {k: tts.get(k) for k in ("model_id", "optimize_streaming_latency", "stability", "speed", "similarity_boost", "agent_output_audio_format", "text_normalisation_type")}
+    asr = conv.get("asr") or {}
+    turn = conv.get("turn") or {}
+    extra = {"asr_format": asr.get("user_input_audio_format"), "turn_timeout": turn.get("turn_timeout"), "turn_eagerness": turn.get("turn_eagerness")}
+    print(f">>> [VOICE CONFIG] {name} {keep} {extra}", flush=True)
+
+
 def patch_driver_agent() -> None:
     key = os.getenv("ELEVENLABS_API_KEY")
     # Mismo agente que usa /driver/handie/.../voice-token.
@@ -36,6 +47,15 @@ def patch_driver_agent() -> None:
         if current.status_code >= 400:
             print(f">>> [DRIVER PROMPT] GET {current.status_code}", flush=True)
             return
+        _log_voice_config("conductor", current.json())
+        passenger = os.getenv("PASSENGER_VOICE_AGENT_ID")
+        if passenger:
+            try:
+                other = httpx.get(f"https://api.elevenlabs.io/v1/convai/agents/{passenger}", headers=headers, timeout=15)
+                if other.status_code < 400:
+                    _log_voice_config("pasajeros", other.json())
+            except Exception:  # noqa: BLE001
+                pass
         agent_cfg = current.json()["conversation_config"]["agent"]
         text = (agent_cfg.get("prompt") or {}).get("prompt") or ""
         if MARKER in text:
