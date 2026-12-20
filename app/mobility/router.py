@@ -1469,6 +1469,20 @@ def open_handie(
     return cur.fetchone()
 
 
+def _driver_first_name(cur, user: dict) -> str:
+    """Primer nombre del conductor para el saludo de Livi."""
+    name = str(user.get("name") or "").strip()
+    if not name:
+        try:
+            cur.execute("SELECT name FROM livre_users WHERE id = %s", (user["id"],))
+            row = cur.fetchone() or {}
+            name = str(row.get("name") or "").strip()
+        except Exception:  # noqa: BLE001
+            name = ""
+    first = name.split()[0] if name else ""
+    return first.capitalize() if first and first.islower() else (first or "conductor")
+
+
 @router.get("/driver/handie/{session_id}/voice-token")
 async def handie_voice_token(
     session_id: str,
@@ -1546,6 +1560,7 @@ async def handie_voice_token(
         "trip_id": session["trip_id"],
         "trip_status": session["status"],
         "dynamic_variables": {
+            "driver_first_name": _driver_first_name(cur, user),
             "driver_user_id": str(user["id"]),
             "handie_session_id": session_id,
             "trip_id": str(session["trip_id"] or ""),
