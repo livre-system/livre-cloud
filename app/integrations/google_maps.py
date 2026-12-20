@@ -141,28 +141,54 @@ def geocode_suggestions(address: str) -> list[dict]:
         location = (result.get("geometry") or {}).get("location") or {}
         if "lat" not in location or "lng" not in location:
             continue
+        parts = {t: c.get("long_name") for c in (result.get("address_components") or []) for t in (c.get("types") or [])}
         output.append({
             "latitude": float(location["lat"]),
             "longitude": float(location["lng"]),
             "formatted_address": result.get("formatted_address", address.strip()),
+            "label": _short_label(parts.get("route"), parts.get("street_number"), parts.get("locality") or parts.get("sublocality")),
             "placeId": result.get("place_id"),
         })
     if not output:
-        fallback = httpx.get(
-            "https://nominatim.openstreetmap.org/search",
-            params={"q": f"{address}, Bahía Blanca, Buenos Aires, Argentina", "format": "jsonv2", "limit": 5, "countrycodes": "ar"},
-            headers={"User-Agent": "LivreCloud/1.0"},
-            timeout=15,
-        ).json()
-        for result in fallback:
+        try:
+            fallback = httpx.get(
+                "https://nominatim.openstreetmap.org/search",
+                params={"q": f"{address}, Bahía Blanca, Buenos Aires, Argentina", "format": "jsonv2", "limit": 5,
+                        "countrycodes": "ar", "addressdetails": 1},
+                headers={"User-Agent": "LivreCloud/1.0"},
+                timeout=15,
+            ).json()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("geocode_suggestions_fallback_error %s", type(exc).__name__)
+            fallback = []
+        for result in fallback if isinstance(fallback, list) else []:
+            a = result.get("address") or {}
             output.append({
                 "latitude": float(result["lat"]),
                 "longitude": float(result["lon"]),
                 "formatted_address": result.get("display_name", address.strip()),
+                "label": _short_label(a.get("road") or a.get("pedestrian"), a.get("house_number"),
+                                      a.get("city") or a.get("town") or a.get("village")),
                 "placeId": None,
                 "approximate": True,
             })
-    return output
+    # Sin repetidos: la misma calle y altura aparece una sola vez.
+    seen, unique = set(), []
+    for item in output:
+        key = (item.get("label") or item["formatted_address"]).casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(item)
+    return unique
+
+
+def _short_label(road: str | None, number: str | None, city: str | None) -> str | None:
+    """«Gorriti 122, Bahía Blanca»: lo que el pasajero reconoce, sin barrio ni código postal."""
+    if not road:
+        return None
+    street = f"{road} {number}".strip() if number else road
+    return f"{street}, {city or 'Bahía Blanca'}"
 
 
 def route_distance_km(origin: dict, destination: dict) -> float:
