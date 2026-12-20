@@ -11,6 +11,9 @@ import httpx
 FIRST_MESSAGE = "Hola {{driver_first_name}}, ¿qué problema estás teniendo?"
 MARKER = "[LIVRE-DRIVER-START]"
 END_MARKER = "[/LIVRE-DRIVER-START]"
+# Misma voz que Livi de pasajeros (anda fluida). El modelo "flash" con la latencia
+# al máximo y velocidad 1,15 hacía que Livi se trabara al empezar a hablar.
+TTS = {"model_id": "eleven_v4_turbo", "optimize_streaming_latency": 3, "speed": 1.0}
 RULES = f"""{MARKER}
 Hablás con un conductor de Livre que se llama {{{{driver_first_name}}}}. Llamalo solo por ese nombre.
 - Tu primer mensaje es solo el saludo y la pregunta. Después ESPERÁ a que el conductor diga qué le pasa.
@@ -48,14 +51,6 @@ def patch_driver_agent() -> None:
             print(f">>> [DRIVER PROMPT] GET {current.status_code}", flush=True)
             return
         _log_voice_config("conductor", current.json())
-        passenger = os.getenv("PASSENGER_VOICE_AGENT_ID")
-        if passenger:
-            try:
-                other = httpx.get(f"https://api.elevenlabs.io/v1/convai/agents/{passenger}", headers=headers, timeout=15)
-                if other.status_code < 400:
-                    _log_voice_config("pasajeros", other.json())
-            except Exception:  # noqa: BLE001
-                pass
         agent_cfg = current.json()["conversation_config"]["agent"]
         text = (agent_cfg.get("prompt") or {}).get("prompt") or ""
         if MARKER in text:
@@ -63,10 +58,12 @@ def patch_driver_agent() -> None:
             end = text.index(END_MARKER, start) + len(END_MARKER) if END_MARKER in text[start:] else start + len(MARKER)
             text = (text[:start] + text[end:]).strip()
         new_text = RULES + "\n\n" + text
-        if new_text == (agent_cfg.get("prompt") or {}).get("prompt") and agent_cfg.get("first_message") == FIRST_MESSAGE:
+        tts_now = current.json()["conversation_config"].get("tts") or {}
+        tts_ok = all(tts_now.get(k) == v for k, v in TTS.items())
+        if new_text == (agent_cfg.get("prompt") or {}).get("prompt") and agent_cfg.get("first_message") == FIRST_MESSAGE and tts_ok:
             print(">>> [DRIVER PROMPT] ya estaba aplicado", flush=True)
             return
-        body = {"conversation_config": {"agent": {"first_message": FIRST_MESSAGE, "prompt": {"prompt": new_text}}}}
+        body = {"conversation_config": {"agent": {"first_message": FIRST_MESSAGE, "prompt": {"prompt": new_text}}, "tts": TTS}}
         resp = httpx.patch(url, headers=headers, json=body, timeout=20)
         detail = "" if resp.status_code < 400 else " " + resp.text[:300]
         print(f">>> [DRIVER PROMPT] PATCH {resp.status_code}{detail}", flush=True)
