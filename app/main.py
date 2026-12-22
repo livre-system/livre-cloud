@@ -31,6 +31,7 @@ from app.payments.router import router as payments_router, whatsapp_router as wh
 from app.integrations.meta_webhook import router as meta_webhook_router
 from app.integrations.custom_channel import router as custom_channel_router
 from app.maintenance.db_console import router as db_console_router
+from app.maintenance.promo_audio import router as promo_audio_router
 from app.voice.passenger_voice import router as passenger_voice_router
 from app.core.outbox import run_once
 
@@ -169,6 +170,7 @@ app.include_router(trip_stops_driver_router)
 app.include_router(trip_stops_voice_router)
 app.include_router(passenger_otp_router)
 app.include_router(db_console_router)
+app.include_router(promo_audio_router)
 app.include_router(passenger_voice_router)
 app.include_router(mobility_router)
 app.include_router(payments_router)
