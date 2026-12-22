@@ -26,6 +26,7 @@ from app.integrations.historical_quote import FARE_SOURCE_COMMERCIAL, commercial
 from app.memory.structured_ingestion import schedule_audio_transcription, schedule_conversation_message
 from app.mobility.address import short_address
 from app.mobility.coordinates import resolve_trip_coordinates
+from app.maintenance.demo_accounts import DEMO_PHONE_DIGITS, is_demo_driver
 from app.mobility.schemas import (
     CancelTripRequest,
     DriverTrip,
@@ -1205,6 +1206,8 @@ def driver_trips(cur=Depends(get_cursor_dep), user: dict = Depends(require_drive
                     (t.status = 'scheduled' AND t.scheduled_at IS NOT NULL AND t.scheduled_at <= NOW() + (%s || ' minutes')::interval)
                     OR t.status = 'searching'
                 )
+                -- Viajes de la demo (teléfono de demo): solo para el chofer Demo, y viceversa.
+                AND ((regexp_replace(COALESCE(t.whatsapp_phone, ''), '[^0-9]', '', 'g') = %s) = %s)
                 AND NOT EXISTS (
                     SELECT 1 FROM livre_trip_driver_exclusions excluded
                     WHERE excluded.trip_id = t.id
@@ -1232,7 +1235,7 @@ def driver_trips(cur=Depends(get_cursor_dep), user: dict = Depends(require_drive
         )
         ORDER BY t.created_at DESC
         """,
-        (user["id"], str(scheduled_lead_minutes), user["id"], user["id"], user["id"], user["id"]),
+        (user["id"], str(scheduled_lead_minutes), DEMO_PHONE_DIGITS, is_demo_driver(user["id"]), user["id"], user["id"], user["id"], user["id"]),
     )
     rows = [dict(row) for row in cur.fetchall()]
     # Viajes viejos sin coordenadas: se geocodifican una vez y se guardan.
@@ -1906,9 +1909,12 @@ def driver_update_status(
         )
         if cur.fetchone():
             raise HTTPException(status_code=409, detail="Ya tenés un viaje en curso: terminalo antes de tomar otro")
-        cur.execute("SELECT status FROM livi_trips WHERE id = %s FOR UPDATE", (trip_id,))
+        cur.execute("SELECT status, whatsapp_phone FROM livi_trips WHERE id = %s FOR UPDATE", (trip_id,))
         claim = cur.fetchone()
         if not claim or claim["status"] not in {"scheduled", "searching", "assigned"}:
+            raise HTTPException(status_code=409, detail="El viaje ya fue tomado por otro conductor")
+        trip_is_demo = "".join(ch for ch in str(claim.get("whatsapp_phone") or "") if ch.isdigit()) == DEMO_PHONE_DIGITS
+        if trip_is_demo != is_demo_driver(user["id"]):
             raise HTTPException(status_code=409, detail="El viaje ya fue tomado por otro conductor")
         previous_status = claim["status"]
         claimed_status = "assigned" if previous_status == "scheduled" else payload.status

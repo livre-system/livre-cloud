@@ -135,7 +135,7 @@ def test_driver_trips_returns_available_open_trips_and_own_assignments():
     assert "t.assigned_driver_user_id = %s" in query
     assert "t.status IN ('assigned', 'arriving', 'in_progress')" in query
     assert "busy.assigned_driver_user_id = %s" in query
-    assert params == ("driver-a", "40", "driver-a", "driver-a", "driver-a", "driver-a")
+    assert params == ("driver-a", "40", "5492910000000", False, "driver-a", "driver-a", "driver-a", "driver-a")
 
 
 def test_crm_assignment_is_atomic_and_requires_available_driver():
