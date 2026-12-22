@@ -701,6 +701,10 @@ def _save_trip(
     passenger_name: str = "",
 ) -> tuple[int, str]:
     """Inserta el viaje con la distribución comercial canónica de Livre."""
+    from app.maintenance.demo_accounts import DEMO_PHONE_DIGITS
+    if "".join(ch for ch in str(whatsapp_phone or "") if ch.isdigit()) == DEMO_PHONE_DIGITS:
+        # Viaje de la demo: nunca manda avisos externos ni cuenta en las estadísticas.
+        activity_type = "test"
     if original_fare is not None or fare is not None:
         official_fare = original_fare if original_fare is not None else Decimal(str(fare))
         financials = commercial_fare(official_fare, service_type_id=service_type_id)
