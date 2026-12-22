@@ -53,6 +53,11 @@ async def lifespan(app: FastAPI):
     ensure_tables()
     await patch_agent_voice()
     try:
+        from app.maintenance.demo_accounts import ensure_demo_accounts
+        ensure_demo_accounts()
+    except Exception as exc:  # noqa: BLE001
+        print(f">>> [DEMO] error: {type(exc).__name__}", flush=True)
+    try:
         from app.voice.driver_message_tool import register_driver_message_tool
         register_driver_message_tool()
     except Exception as exc:  # noqa: BLE001
