@@ -4,6 +4,7 @@ Se aplican al iniciar el servidor, una sola vez e idempotente: un bloque marcado
 al principio del prompt y se reemplaza si cambia. No se borra nada del prompt existente.
 """
 import os
+import re
 
 import httpx
 
@@ -26,7 +27,7 @@ WHATSAPP_RULES = f"""{WHATSAPP_MARKER}
 - Si dice que es para otra persona sin decir el nombre, preguntá solo el nombre, una vez.
 - El nombre de quien escribe es el que el pasajero dice. Si dice cómo se llama o te corrige ("no soy José, soy Ana"), creele siempre, usá ese nombre y llamá a guardar_nombre_pasajero con name = ese nombre y whatsapp_phone = {{system__caller_id}}.
 - Si el viaje es para otra persona, ese nombre es solo del pasajero de ese viaje: no llames así a quien escribe.
-- Para saber para quién es el viaje, NO preguntes "¿El viaje es para vos o para otra persona?". Preguntá "¿Quién espera el auto?". Si responde "yo" o similar, el pasajero es quien escribe; si dice un nombre, usá ese nombre como pasajero.
+- Para saber para quién es el viaje, NO preguntes si el viaje es para él o para otra persona. Preguntá "¿Quién espera el auto?". Si responde "yo" o similar, el pasajero es quien escribe; si dice un nombre, usá ese nombre como pasajero.
 {WHATSAPP_END}"""
 
 
@@ -105,3 +106,64 @@ def patch_passenger_and_whatsapp_agents() -> None:
     elif passenger and passenger != whatsapp:
         _patch("PASSENGER PROMPT", passenger, PASSENGER_MARKER, PASSENGER_END, PASSENGER_RULES, PASSENGER_FIRST_MESSAGE)
     _patch("WHATSAPP PROMPT", whatsapp, WHATSAPP_MARKER, WHATSAPP_END, WHATSAPP_RULES)
+    replace_whatsapp_question()
+
+
+_OLD_QUESTION = re.compile(r"¿[^¿?\n]{0,40}para vos o para otra persona\s*\?", re.I)
+NEW_QUESTION = "¿Quién espera el auto?"
+
+
+def _replace_in(obj, counter: list):
+    """Reemplaza la pregunta vieja en todos los textos del agente (prompt, pasos, mensajes)."""
+    if isinstance(obj, str):
+        new = _OLD_QUESTION.sub(NEW_QUESTION, obj)
+        if new != obj:
+            counter.append(1)
+        return new
+    if isinstance(obj, list):
+        return [_replace_in(x, counter) for x in obj]
+    if isinstance(obj, dict):
+        return {k: _replace_in(v, counter) for k, v in obj.items()}
+    return obj
+
+
+def replace_whatsapp_question() -> None:
+    key = os.getenv("ELEVENLABS_API_KEY")
+    agent = os.getenv("ELEVENLABS_AGENT_ID", "").strip()
+    if not key or not agent:
+        return
+    url = f"https://api.elevenlabs.io/v1/convai/agents/{agent}"
+    headers = {"xi-api-key": key, "Content-Type": "application/json"}
+    try:
+        data = httpx.get(url, headers=headers, timeout=15).json()
+        body = {}
+        where = []
+        for section in ("conversation_config", "workflow", "platform_settings"):
+            if section not in data or data[section] is None:
+                continue
+            hits: list = []
+            new = _replace_in(data[section], hits)
+            if hits:
+                body[section] = new
+                where.append(f"{section}:{len(hits)}")
+        # Las herramientas son recursos aparte: también pueden tener la pregunta.
+        tool_ids = (((data.get("conversation_config") or {}).get("agent") or {}).get("prompt") or {}).get("tool_ids") or []
+        for tid in tool_ids:
+            turl = f"https://api.elevenlabs.io/v1/convai/tools/{tid}"
+            tool = httpx.get(turl, headers=headers, timeout=15)
+            if tool.status_code >= 400:
+                continue
+            cfg = tool.json().get("tool_config") or {}
+            hits = []
+            new_cfg = _replace_in(cfg, hits)
+            if hits:
+                r = httpx.patch(turl, headers=headers, json={"tool_config": new_cfg}, timeout=15)
+                print(f">>> [QUIEN ESPERA] herramienta {cfg.get('name')} PATCH {r.status_code}", flush=True)
+        if not body:
+            print(">>> [QUIEN ESPERA] la pregunta vieja no está en el prompt del agente", flush=True)
+            return
+        resp = httpx.patch(url, headers=headers, json=body, timeout=20)
+        detail = "" if resp.status_code < 400 else " " + resp.text[:300]
+        print(f">>> [QUIEN ESPERA] {','.join(where)} PATCH {resp.status_code}{detail}", flush=True)
+    except Exception as exc:  # noqa: BLE001
+        print(f">>> [QUIEN ESPERA] error: {type(exc).__name__}", flush=True)
