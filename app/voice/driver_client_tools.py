@@ -17,17 +17,39 @@ TOOLS = {
         "properties": {},
         "required": [],
     },
-    "send_passenger_message": {
-        "description": (
-            "Le manda un mensaje al pasajero del viaje abierto (le llega en la app o WhatsApp). "
-            "Usala cuando el conductor pida avisarle, decirle o escribirle algo al pasajero."
-        ),
-        "properties": {
-            "message": {"type": "string", "description": "Texto del mensaje para el pasajero, en primera persona del conductor."},
-        },
-        "required": ["message"],
-    },
 }
+
+MESSAGE_TOOL = "send_passenger_message"
+MESSAGE_DESCRIPTION = (
+    "Le manda un mensaje al pasajero del viaje abierto: le llega en la app y, si pidió por "
+    "WhatsApp, también por WhatsApp. Usala siempre que el conductor pida avisarle, decirle o "
+    "escribirle algo al pasajero, y después confirmale que se envió."
+)
+
+
+def _message_payload(base_url: str, secret: str) -> dict:
+    headers = {"Content-Type": "application/json", "x-livre-handie": "{{handie_session_id}}"}
+    if secret:
+        headers["x-livre-tool-secret"] = secret
+    return {
+        "tool_config": {
+            "type": "webhook",
+            "name": MESSAGE_TOOL,
+            "description": MESSAGE_DESCRIPTION,
+            "api_schema": {
+                "url": f"{base_url}/mobility/driver/voice/passenger-message",
+                "method": "POST",
+                "request_headers": headers,
+                "request_body_schema": {
+                    "type": "object",
+                    "properties": {
+                        "message": {"type": "string", "description": "Texto del mensaje para el pasajero, como lo diría el conductor."},
+                    },
+                    "required": ["message"],
+                },
+            },
+        }
+    }
 
 
 def _payload(name: str, spec: dict) -> dict:
@@ -61,12 +83,28 @@ def register_driver_client_tools(httpx_client=httpx) -> None:
         prompt = (conv.get("agent") or {}).get("prompt") or {}
         tool_ids = list(prompt.get("tool_ids") or [])
         found = {}
+        types = {}
         for tid in tool_ids:
             t = httpx_client.get(f"https://api.elevenlabs.io/v1/convai/tools/{tid}", headers=headers, timeout=15)
             if t.status_code < 400:
-                found[(t.json().get("tool_config") or {}).get("name")] = tid
+                cfg = t.json().get("tool_config") or {}
+                found[cfg.get("name")] = tid
+                types[cfg.get("name")] = cfg.get("type")
         print(f">>> [DRIVER TOOLS] el agente tiene: {sorted(n for n in found if n)}", flush=True)
         added = []
+        base_url = os.getenv("BACKEND_PUBLIC_URL", "https://livre-cloud-production.up.railway.app").rstrip("/")
+        secret = os.getenv("ELEVENLABS_CANCEL_TOOL_SECRET", "")
+        if MESSAGE_TOOL in found and types.get(MESSAGE_TOOL) == "webhook":
+            r = httpx_client.patch(f"https://api.elevenlabs.io/v1/convai/tools/{found[MESSAGE_TOOL]}", headers=headers, json=_message_payload(base_url, secret), timeout=15)
+            print(f">>> [DRIVER TOOLS] {MESSAGE_TOOL} (servidor) PATCH {r.status_code}", flush=True)
+        else:
+            if MESSAGE_TOOL in found:
+                # La versión vieja dependía de la app: se reemplaza por la del servidor.
+                tool_ids = [t for t in tool_ids if t != found[MESSAGE_TOOL]]
+            created = httpx_client.post("https://api.elevenlabs.io/v1/convai/tools", headers=headers, json=_message_payload(base_url, secret), timeout=15)
+            if created.status_code < 400:
+                added.append(created.json().get("id"))
+            print(f">>> [DRIVER TOOLS] {MESSAGE_TOOL} (servidor) POST {created.status_code} {'' if created.status_code < 400 else created.text[:200]}", flush=True)
         for name, spec in TOOLS.items():
             if name in found:
                 r = httpx_client.patch(f"https://api.elevenlabs.io/v1/convai/tools/{found[name]}", headers=headers, json=_payload(name, spec), timeout=15)
@@ -77,7 +115,7 @@ def register_driver_client_tools(httpx_client=httpx) -> None:
                 print(f">>> [DRIVER TOOLS] {name} POST {created.status_code} {created.text[:200]}", flush=True)
                 continue
             added.append(created.json().get("id"))
-        if added:
+        if added or MESSAGE_TOOL in found and types.get(MESSAGE_TOOL) != "webhook":
             r = httpx_client.patch(
                 agent_url, headers=headers,
                 json={"conversation_config": {"agent": {"prompt": {"tool_ids": tool_ids + added}}}}, timeout=15,

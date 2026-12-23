@@ -1440,6 +1440,54 @@ def driver_send_trip_message(
     return message
 
 
+@router.post("/driver/voice/passenger-message")
+async def voice_driver_message_to_passenger(request: Request, background: BackgroundTasks):
+    """Herramienta de Livi (voz del chofer): manda un mensaje al pasajero del viaje abierto.
+
+    Llega al chat de la app del pasajero y, si pidió por WhatsApp, también a WhatsApp.
+    """
+    import hmac
+    secret = os.getenv("ELEVENLABS_CANCEL_TOOL_SECRET", "")
+    if not (secret and hmac.compare_digest(request.headers.get("x-livre-tool-secret", ""), secret)):
+        raise HTTPException(status_code=401, detail="Secreto de herramienta inválido")
+    try:
+        body = json.loads((await request.body()).decode("utf-8") or "{}")
+    except ValueError:
+        body = {}
+    params = body.get("parameters") or {}
+    text = " ".join(str(body.get("message") or params.get("message") or "").split())[:1000]
+    session_id = str(request.headers.get("x-livre-handie") or body.get("handie_session_id") or "").strip()
+    if not text:
+        return {"success": False, "result": "Falta el texto del mensaje. Preguntale al conductor qué quiere decirle."}
+    with get_cursor() as cur:
+        cur.execute("SELECT driver_user_id, trip_id FROM livre_handie_sessions WHERE id::text = %s", (session_id,))
+        session = cur.fetchone()
+        if not session:
+            return {"success": False, "result": "No pude identificar al conductor. Pedile que cierre y vuelva a abrir Livi."}
+        driver_id = session["driver_user_id"]
+        cur.execute(
+            """SELECT id FROM livi_trips
+               WHERE assigned_driver_user_id = %s AND status IN ('assigned','arriving','waiting','in_progress')
+               ORDER BY (id = %s) DESC, updated_at DESC LIMIT 1""",
+            (driver_id, session["trip_id"] or 0),
+        )
+        trip = cur.fetchone()
+        if not trip:
+            return {"success": False, "result": "El conductor no tiene un viaje abierto, así que no hay pasajero a quien escribirle."}
+        cur.execute(
+            """INSERT INTO livre_trip_messages
+               (trip_id, channel, sender_role, sender_id, body, client_message_id)
+               VALUES (%s, 'passenger_chat', 'driver', %s, %s, %s)
+               RETURNING id, trip_id, channel, sender_role, body, created_at""",
+            (trip["id"], driver_id, text, f"voz-{uuid.uuid4()}"),
+        )
+        message = cur.fetchone()
+    schedule_conversation_message(message["id"], message["trip_id"], message["channel"], message["sender_role"], message["body"], message["created_at"])
+    background.add_task(_forward_driver_message_safely, trip["id"], text)
+    log.info("[VOZ CHOFER→PASAJERO] trip=%s enviado", trip["id"])
+    return {"success": True, "result": f"Listo, le mandé al pasajero: \"{text}\". Confirmale al conductor que se envió."}
+
+
 def _forward_driver_message_safely(trip_id: int, body: str) -> None:
     try:
         send_driver_message_to_passenger(trip_id, body)
