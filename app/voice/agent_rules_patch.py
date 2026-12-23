@@ -62,9 +62,41 @@ def _patch(label: str, agent: str, marker: str, end: str, block: str, first_mess
         print(f">>> [{label}] error: {type(exc).__name__}", flush=True)
 
 
+def _remove_block(label: str, agent: str, marker: str, end: str, first_message: str) -> None:
+    """Saca el bloque de pasajeros de un agente que no es de pasajeros y le devuelve su saludo."""
+    key = os.getenv("ELEVENLABS_API_KEY")
+    if not key or not agent:
+        return
+    url = f"https://api.elevenlabs.io/v1/convai/agents/{agent}"
+    headers = {"xi-api-key": key, "Content-Type": "application/json"}
+    try:
+        current = httpx.get(url, headers=headers, timeout=15)
+        if current.status_code >= 400:
+            return
+        agent_cfg = current.json()["conversation_config"]["agent"]
+        text = (agent_cfg.get("prompt") or {}).get("prompt") or ""
+        if marker not in text and agent_cfg.get("first_message") != PASSENGER_FIRST_MESSAGE:
+            return
+        if marker in text:
+            start = text.index(marker)
+            stop = text.index(end, start) + len(end) if end in text[start:] else start + len(marker)
+            text = (text[:start] + text[stop:]).strip()
+        body = {"conversation_config": {"agent": {"first_message": first_message, "prompt": {"prompt": text}}}}
+        resp = httpx.patch(url, headers=headers, json=body, timeout=20)
+        print(f">>> [{label}] limpieza PATCH {resp.status_code}", flush=True)
+    except Exception as exc:  # noqa: BLE001
+        print(f">>> [{label}] limpieza error: {type(exc).__name__}", flush=True)
+
+
 def patch_passenger_and_whatsapp_agents() -> None:
+    from app.voice.driver_agent_prompt import FIRST_MESSAGE as DRIVER_FIRST_MESSAGE
+
     passenger = os.getenv("PASSENGER_VOICE_AGENT_ID", "").strip()
     whatsapp = os.getenv("ELEVENLABS_AGENT_ID", "").strip()
-    if passenger and passenger != whatsapp:
+    driver = os.getenv("ELEVENLABS_DRIVER_AGENT_ID", os.getenv("ELEVENLABS_AGENT_ID", "agent_3701m0dfvnmmemptqcm2jym9wdvv")).strip()
+    if passenger and passenger == driver:
+        # El agente lo comparte la app del chofer: el saludo con {{saludo}} lo dejaba mudo.
+        _remove_block("PASSENGER PROMPT", passenger, PASSENGER_MARKER, PASSENGER_END, DRIVER_FIRST_MESSAGE)
+    elif passenger and passenger != whatsapp:
         _patch("PASSENGER PROMPT", passenger, PASSENGER_MARKER, PASSENGER_END, PASSENGER_RULES, PASSENGER_FIRST_MESSAGE)
     _patch("WHATSAPP PROMPT", whatsapp, WHATSAPP_MARKER, WHATSAPP_END, WHATSAPP_RULES)
