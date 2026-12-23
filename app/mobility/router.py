@@ -1563,9 +1563,6 @@ async def handie_voice_token(
         "trip_id": session["trip_id"],
         "trip_status": session["status"],
         "dynamic_variables": {
-            # Por si el agente arranca con el saludo de pasajeros: nunca quedarse sin variables.
-            "saludo": f"Hola {_driver_first_name(cur, user)}, ¿qué problema estás teniendo?",
-            "viaje_actual": "no aplica (es un conductor)",
             "driver_first_name": _driver_first_name(cur, user),
             "driver_user_id": str(user["id"]),
             "handie_session_id": session_id,

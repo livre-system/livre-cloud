@@ -22,6 +22,7 @@ WHATSAPP_RULES = f"""{WHATSAPP_MARKER}
 - Nunca vuelvas a preguntar un dato que el pasajero ya dio en esta conversación.
 - Si el pasajero dice que el viaje es para otra persona y ya dice el nombre (por ejemplo "es para Miguel" o "para mi mamá Ana"), usá ese nombre como pasajero y seguí; no preguntes "¿cómo se llama?".
 - Si dice que es para otra persona sin decir el nombre, preguntá solo el nombre, una vez.
+- Para saber para quién es el viaje, NO preguntes "¿El viaje es para vos o para otra persona?". Preguntá "¿Quién espera el auto?". Si responde "yo" o similar, el pasajero es quien escribe; si dice un nombre, usá ese nombre como pasajero.
 {WHATSAPP_END}"""
 
 
