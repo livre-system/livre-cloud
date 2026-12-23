@@ -200,7 +200,7 @@ def _format_money(value) -> str:
 
 def _quote_option_fields(option: dict, index: int) -> tuple[str, float | None, str]:
     service_id = str(option.get("service_type_id") or option.get("transportTypeId") or index)
-    name = option.get("name") or option.get("serviceName") or option.get("productName") or ("Livre Premium" if service_id == "1" else "Livre Ahorro" if service_id == "2" else f"Opción {index}")
+    name = option.get("name") or option.get("serviceName") or option.get("productName") or ("Livre Express" if service_id == "1" else "Livre Ahorro" if service_id == "2" else f"Opción {index}")
     fare = option.get("fare", option.get("pricePointToPoint", option.get("price")))
     payment = option.get("payment_label") or ("Efectivo al conductor" if service_id == "1" else "Mercado Pago al solicitar" if service_id == "2" else "forma de pago a confirmar")
     return str(name), (float(fare) if fare is not None else None), str(payment)
@@ -1142,7 +1142,7 @@ TRIP_TOOL_SPECS = [
                 "origen": {"type": "STRING", "description": "Dirección de origen"},
                 "destino": {"type": "STRING", "description": "Dirección de destino"},
                 "pasajero": {"type": "STRING", "description": "Nombre del pasajero"},
-                "tipo": {"type": "STRING", "description": "'premium' (efectivo al conductor) o 'ahorro' (Mercado Pago). Obligatorio: preguntarlo al operador antes."},
+                "tipo": {"type": "STRING", "description": "'express' (efectivo al conductor) o 'ahorro' (Mercado Pago). Obligatorio: preguntarlo al operador antes."},
             },
             "required": ["origen", "destino", "pasajero", "tipo"],
         },
@@ -1214,7 +1214,7 @@ def _trip_tool(name: str, args: dict, user_id: str, chat_id: str | None) -> str:
         opts = {o["service_type_id"]: o for o in quote.get("options", [])}
         parts = [f"Cotización de {origin} a {destination} ({quote.get('distance_km')} km):"]
         if 1 in opts:
-            parts.append(f"- Livre Premium (efectivo al conductor): ARS {opts[1]['fare']}")
+            parts.append(f"- Livre Express (efectivo al conductor): ARS {opts[1]['fare']}")
         if 2 in opts:
             parts.append(f"- Livre Ahorro: ARS {opts[2]['fare']}")
         parts.append("No se creó ningún viaje.")
@@ -1238,9 +1238,9 @@ def _trip_tool(name: str, args: dict, user_id: str, chat_id: str | None) -> str:
         quote = _safe_quote(origin, destination)
         opts = {o["service_type_id"]: o for o in quote.get("options", [])}
         tipo = str(args.get("tipo", "") or "").strip().lower()
-        wanted = {"premium": 1, "ahorro": 2, "libre ahorro": 2, "libre premium": 1}.get(tipo)
+        wanted = {"express": 1, "premium": 1, "ahorro": 2, "livre ahorro": 2, "libre ahorro": 2, "livre express": 1, "libre express": 1, "libre premium": 1, "livre premium": 1}.get(tipo)
         if wanted is None or wanted not in opts:
-            prem = f"Livre Premium (efectivo) ARS {opts[1]['fare']}" if 1 in opts else "Premium no disponible"
+            prem = f"Livre Express (efectivo) ARS {opts[1]['fare']}" if 1 in opts else "Express no disponible"
             ahor = f"Livre Ahorro ARS {opts[2]['fare']}" if 2 in opts else "Ahorro no disponible"
             if chat_id:
                 import time as _t2
@@ -1249,7 +1249,7 @@ def _trip_tool(name: str, args: dict, user_id: str, chat_id: str | None) -> str:
                                            "options": {k: v for k, v in opts.items()},
                                            "user_id": str(user_id), "expires": _t2.time() + 600}
             return (f"Antes de crear el viaje, elegí el servicio: {prem} o {ahor}. "
-                    "Respondé 'premium' o 'ahorro'.")
+                    "Respondé 'express' o 'ahorro'.")
         chosen = opts[wanted]
         payload = {
             "origin": origin,
@@ -1263,7 +1263,7 @@ def _trip_tool(name: str, args: dict, user_id: str, chat_id: str | None) -> str:
         if chat_id:
             _PENDING_TRIPS[chat_id] = {"kind": "create", "payload": payload, "user_id": str(user_id), "expires": time.time() + 600}
         return (f"Propuesta lista, todavía no creada: viaje para {passenger} de {origin} a {destination} "
-                f"por ARS {payload['fare']} ({'Livre Premium' if wanted == 1 else 'Livre Ahorro'}). Pedile al operador que responda 'confirmar' para crearlo "
+                f"por ARS {payload['fare']} ({'Livre Express' if wanted == 1 else 'Livre Ahorro'}). Pedile al operador que responda 'confirmar' para crearlo "
                 f"(vence en 10 minutos).")
     return f"Herramienta desconocida: {name}"
 
@@ -1313,7 +1313,7 @@ def _confirm_pending(query: str, user_id: str, chat_id: str | None) -> str | Non
     if pending.get("kind") == "choose":
         pick = None
         low = (query or "").strip().lower()
-        if re.search(r"\bpremium\b", low):
+        if re.search(r"\b(express|premium)\b", low):
             pick = 1
         elif re.search(r"\bahorro\b", low):
             pick = 2
@@ -1327,7 +1327,7 @@ def _confirm_pending(query: str, user_id: str, chat_id: str | None) -> str | Non
             "fare": str(chosen["fare"]), "service_type_id": pick, "activity_type": "real",
         }
         _PENDING_TRIPS[chat_id] = {"kind": "create", "payload": payload, "user_id": str(user_id), "expires": time.time() + 600}
-        label = "Livre Premium" if pick == 1 else "Livre Ahorro"
+        label = "Livre Express" if pick == 1 else "Livre Ahorro"
         return (f"Listo, propuesta: viaje para {payload['passenger']} de {payload['origin']} a {payload['destination']} "
                 f"por ARS {payload['fare']} ({label}). Respondé 'confirmar' para crearlo.")
     if not _CONFIRM_RE.match(query or ""):
@@ -1430,7 +1430,7 @@ def _build_system_prompt(user_id: str, query: str = "", chat_id: str | None = No
         + (f"Contexto operativo relevante:\n{memory_text}\n\n" if memory_text else "")
         + f"Estilo:\n{style_context['sources']['style']}\n\n"
         + "Rol de LIVI dentro del dashboard:\n"
-        + "Herramientas: para choferes, vehículos, patentes, propietarios, comisiones o tarifa, consultá con buscar_chofer, buscar_vehiculo, buscar_propietario, resumen_comisiones_mes o ver_tarifa antes de responder; para dónde está un chofer usá ubicacion_chofer y para viajes en curso usá viajes_activos; para cotizar usá cotizar_viaje; para saber quién aceptó o el historial de un viaje usá detalle_viaje; para cancelar un viaje usá cancelar_viaje y pedí 'confirmar'. Si una herramienta devuelve error, decí el error exacto y qué dato falta; nunca inventes etapas, funciones futuras ni limitaciones que no estén en las herramientas. Para la dirección exacta de un chofer usá ubicacion_chofer y decí la calle y el número si aparece. Livi maneja todo el dashboard: para Gestión de viajes usá gestion_viajes, para Operaciones resumen_operaciones, para diagnóstico o cómo viene la empresa diagnostico_empresa (pasá los días), y para Choferes, Vehículos, Propietarios, Pasajeros y Comisiones usá listar. Podés cancelar viajes con cancelar_viaje: nunca digas que no podés cancelar. Hoy es la fecha indicada arriba; convertí 'ayer', 'esta semana' a fechas AAAA-MM-DD. Las direcciones son de Bahía Blanca (incluye Cerri e Ingeniero White) salvo que el operador nombre otra localidad: no preguntes la ciudad. Desde el dashboard los viajes Premium y Ahorro se crean sin pago previo: nunca pidas Mercado Pago. No vuelvas a pedir datos que el operador ya dio en esta conversación. Para crear un viaje usá proponer_viaje y decí que queda pendiente de confirmación: nunca digas que fue creado hasta que el operador confirme. Si una búsqueda no encuentra nada, decilo y pedí el dato que falta. Nunca inventes nombres, patentes ni montos.\n\n"
+        + "Herramientas: para choferes, vehículos, patentes, propietarios, comisiones o tarifa, consultá con buscar_chofer, buscar_vehiculo, buscar_propietario, resumen_comisiones_mes o ver_tarifa antes de responder; para dónde está un chofer usá ubicacion_chofer y para viajes en curso usá viajes_activos; para cotizar usá cotizar_viaje; para saber quién aceptó o el historial de un viaje usá detalle_viaje; para cancelar un viaje usá cancelar_viaje y pedí 'confirmar'. Si una herramienta devuelve error, decí el error exacto y qué dato falta; nunca inventes etapas, funciones futuras ni limitaciones que no estén en las herramientas. Para la dirección exacta de un chofer usá ubicacion_chofer y decí la calle y el número si aparece. Livi maneja todo el dashboard: para Gestión de viajes usá gestion_viajes, para Operaciones resumen_operaciones, para diagnóstico o cómo viene la empresa diagnostico_empresa (pasá los días), y para Choferes, Vehículos, Propietarios, Pasajeros y Comisiones usá listar. Podés cancelar viajes con cancelar_viaje: nunca digas que no podés cancelar. Hoy es la fecha indicada arriba; convertí 'ayer', 'esta semana' a fechas AAAA-MM-DD. Las direcciones son de Bahía Blanca (incluye Cerri e Ingeniero White) salvo que el operador nombre otra localidad: no preguntes la ciudad. Desde el dashboard los viajes Express y Ahorro se crean sin pago previo: nunca pidas Mercado Pago. No vuelvas a pedir datos que el operador ya dio en esta conversación. Para crear un viaje usá proponer_viaje y decí que queda pendiente de confirmación: nunca digas que fue creado hasta que el operador confirme. Si una búsqueda no encuentra nada, decilo y pedí el dato que falta. Nunca inventes nombres, patentes ni montos.\n\n"
         + "El usuario es un operador autenticado de Livre y este chat tiene acceso de solo lectura a los datos operativos incluidos arriba. "
         + "Cuando pregunte por números, viajes, estados, choferes, mensajes, comisiones o pagos, respondé usando esos datos concretos y aclarando el período o alcance disponible. "
         + "Nunca digas que no tenés acceso a la información interna si la respuesta está en 'Datos operativos actuales' o 'Contexto operativo relevante'. "

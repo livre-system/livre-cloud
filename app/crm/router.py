@@ -287,7 +287,7 @@ def _tariff_payload(cur) -> dict:
             result["premium_price_per_km"] = profile["price_per_km"]
             result["premium_fixed_cost"] = profile["fixed_cost"]
     result.update({
-        "formula": "Premium = distancia × precio por km + costo fijo; Ahorro = Premium × (1 - descuento / 100)",
+        "formula": "Express = distancia × precio por km + costo fijo; Ahorro = Express × (1 - descuento / 100)",
         "source": "livre_tariff_configuration",
     })
     return result
@@ -305,7 +305,7 @@ def update_tariff_configuration(
     user: dict = Depends(_require_crm_admin),
     cur=Depends(get_cursor_dep),
 ):
-    """Actualiza tarifa Premium y descuento Ahorro; no modifica viajes existentes."""
+    """Actualiza tarifa Express y descuento Ahorro; no modifica viajes existentes."""
     try:
         rate_id = payload.get("rate_id")
         if rate_id is None:
@@ -1361,7 +1361,7 @@ def agency_commissions(
     user: dict = Depends(_require_crm_operator),
     cur=Depends(get_cursor_dep),
 ):
-    """Calcula la comisión real sobre viajes Premium completados."""
+    """Calcula la comisión real sobre viajes Express completados."""
     where, params = _agency_filters(date_from, date_to, owner_id)
     cur.execute(f"SELECT count(*) AS total, count(DISTINCT vehicle) AS vehicles, COALESCE(sum(total), 0) AS total_amount FROM ({_PREMIUM_TRIPS_SQL}) premium{where}", params)
     totals = cur.fetchone()
@@ -1376,12 +1376,12 @@ def agency_commissions(
     total_amount = float(totals["total_amount"])
     return {"source": "livre-cloud", "owners": owners, "items": items, "total": total, "page": page, "size": size,
             "totals": {"trips": total, "vehicles": int(totals["vehicles"] or 0), "total": total_amount, "commission": round(total_amount * 0.15, 2), "commission_percent": 15.0},
-            "warning": None if total else "No hay viajes Premium completados para liquidar."}
+            "warning": None if total else "No hay viajes Express completados para liquidar."}
 
 
 @router.post("/agency-commissions/settle")
 def settle_agency_commissions(user: dict = Depends(_require_crm_operator), cur=Depends(get_cursor_dep)):
-    """Crea una liquidación idempotente por cada viaje Premium completado pendiente."""
+    """Crea una liquidación idempotente por cada viaje Express completado pendiente."""
     cur.execute("SELECT pg_advisory_xact_lock(987654321)")
     cur.execute(
         f"""INSERT INTO livre_crm_commissions
@@ -1394,7 +1394,7 @@ def settle_agency_commissions(user: dict = Depends(_require_crm_operator), cur=D
                AND NOT EXISTS (SELECT 1 FROM livre_crm_commissions existing WHERE existing.trip_id = p.trip_id)"""
     )
     settled = cur.rowcount
-    return {"source": "livre-cloud", "settled_count": settled, "message": "Liquidación Premium actualizada."}
+    return {"source": "livre-cloud", "settled_count": settled, "message": "Liquidación Express actualizada."}
 
 
 @router.get("/driver-shift-closures")
@@ -1473,7 +1473,7 @@ def _travel_history_page(
     cur, page: int, size: int, q: str = "", state: str = "",
     date_from: str = "", date_to: str = "", driver_id: str = "",
 ):
-    """Histórico unificado: viajes, chofer y liquidación Premium."""
+    """Histórico unificado: viajes, chofer y liquidación Express."""
     filters, params = [], []
     if q.strip():
         term = f"%{q.strip()}%"
@@ -1548,7 +1548,7 @@ def _travel_history_page(
         "source": "livre-cloud", "items": items, "page": page, "size": size, "total": total,
         "drivers": drivers,
         "summary": {"trips": total, **summary},
-        "commission_rule": "Sólo Premium completado: 15%; Ahorro y otros servicios: 0%.",
+        "commission_rule": "Sólo Express completado: 15%; Ahorro y otros servicios: 0%.",
     }
 
 
@@ -1564,7 +1564,7 @@ def travel_history(
     user: dict = Depends(_require_crm_operator),
     cur=Depends(get_cursor_dep),
 ):
-    """Histórico unificado de viajes y liquidación Premium."""
+    """Histórico unificado de viajes y liquidación Express."""
     return _travel_history_page(cur, page, size, q, state, date_from, date_to, driver_id)
 
 

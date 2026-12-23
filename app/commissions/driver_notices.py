@@ -1,7 +1,7 @@
 """Aviso quincenal de comisión a propietarios de vehículos por WhatsApp (plantilla aprobada por Meta).
 
 Período: día 1 informa 16 a fin del mes anterior; día 16 informa 1 al 15 del mes.
-Comisión: 15% del total de viajes Premium completados del chofer.
+Comisión: 15% del total de viajes Express completados del chofer.
 Modos (variable DRIVER_COMMISSION_MODE):
   - off   : no envía nada (valor por defecto).
   - test  : envía todos los avisos al número DRIVER_COMMISSION_TEST_RECIPIENT.
@@ -73,7 +73,7 @@ def _bounds(start: date, end: date) -> tuple[datetime, datetime]:
 
 
 def build_owner_summaries(start: date, end: date) -> list[dict]:
-    """Comisión por propietario: 15% de los viajes Premium completados de los vehículos de cada propietario.
+    """Comisión por propietario: 15% de los viajes Express completados de los vehículos de cada propietario.
 
     El vehículo del viaje es el del chofer: primero la asignación activa (principal), y si no hay,
     la patente de livre_driver_vehicles cruzada con el CRM. Si el viaje ya tiene vehículo o propietario, se usa ese.

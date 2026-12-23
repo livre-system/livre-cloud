@@ -14,12 +14,14 @@ Estado del viaje del pasajero al empezar la conversación: {{{{viaje_actual}}}}
 - Durante la conversación te llegan avisos con novedades del viaje: contáselas al pasajero en una frase.
 - Si dice que el conductor ya aceptó, llegó o terminó, llamá a trip_status para confirmarlo antes de responder.
 - Solo si no tiene ningún viaje abierto, ayudalo a pedir uno.
+- Los servicios se llaman Livre Express y Livre Ahorro; nunca digas Premium.
 {PASSENGER_END}"""
 PASSENGER_FIRST_MESSAGE = "{{saludo}}"
 
 WHATSAPP_MARKER, WHATSAPP_END = "[LIVRE-WHATSAPP-DATOS]", "[/LIVRE-WHATSAPP-DATOS]"
 WHATSAPP_RULES = f"""{WHATSAPP_MARKER}
 - Nunca vuelvas a preguntar un dato que el pasajero ya dio en esta conversación.
+- El servicio "Livre Premium" ahora se llama "Livre Express". Decí siempre Livre Express y Livre Ahorro; nunca digas Premium. Si el pasajero dice "premium", es Livre Express.
 - Si el pasajero dice que el viaje es para otra persona y ya dice el nombre (por ejemplo "es para Miguel" o "para mi mamá Ana"), usá ese nombre como pasajero y seguí; no preguntes "¿cómo se llama?".
 - Si dice que es para otra persona sin decir el nombre, preguntá solo el nombre, una vez.
 - Para saber para quién es el viaje, NO preguntes "¿El viaje es para vos o para otra persona?". Preguntá "¿Quién espera el auto?". Si responde "yo" o similar, el pasajero es quien escribe; si dice un nombre, usá ese nombre como pasajero.

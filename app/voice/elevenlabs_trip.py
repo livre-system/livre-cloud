@@ -204,7 +204,7 @@ def resolve_service_type_id(explicit_id: str | None, label: str, selected_fare, 
     if normalized in {"1", "2"}:
         return normalized
     text = str(label or "").casefold()
-    if "premium" in text:
+    if "express" in text or "premium" in text:
         return "1"
     if "ahorro" in text:
         return "2"
@@ -964,7 +964,7 @@ def _format_quote_message(options: list[dict]) -> str:
     lines = ["Estas son las opciones para tu viaje:"]
     for index, option in enumerate(options, 1):
         service_id = str(option.get("transportTypeId") or index)
-        service_name = "Livre Premium" if service_id == "1" else "Livre Ahorro" if service_id == "2" else option.get("serviceName", "servicio")
+        service_name = "Livre Express" if service_id == "1" else "Livre Ahorro" if service_id == "2" else option.get("serviceName", "servicio")
         price = option.get("pricePointToPoint", option.get("price", ""))
         payment = "Efectivo" if service_id == "1" else "Tarjeta/Mercado Pago"
         lines.append(f"{index}. {service_name}: ${price} ({payment})")
@@ -1507,7 +1507,7 @@ async def elevenlabs_trip(request: Request):
         (quote_snapshot or {}).get("options") if quote_snapshot else None,
     )
     if service_type_id is None:
-        return {"result": "No recibí si elegiste Livre Premium o Livre Ahorro. Respondé 1 o 2 para confirmar."}
+        return {"result": "No recibí si elegiste Livre Express o Livre Ahorro. Respondé 1 o 2 para confirmar."}
 
     payment_record = None
     payment_number = None
@@ -1599,7 +1599,7 @@ async def elevenlabs_trip(request: Request):
             raise RuntimeError(
                 f"La tarifa confirmada no coincide con la cotización: {selected_fare} != {original_fare}"
             )
-        service_type_name = {"1": "Premium", "2": "Ahorro"}.get(
+        service_type_name = {"1": "Express", "2": "Ahorro"}.get(
             service_type_id, selected.get("serviceName")
         )
         payment_status = "paid" if payment_record else ("pay_on_trip" if service_type_id == "1" else None)

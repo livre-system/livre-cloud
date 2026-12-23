@@ -11,7 +11,7 @@ def _fake_leg(origin, destination):
         "currency": "ARS",
         "service_type_id": 2,
         "options": [
-            {"service_type_id": 1, "name": "Livre Premium", "fare": 1500.0, "currency": "ARS"},
+            {"service_type_id": 1, "name": "Livre Express", "fare": 1500.0, "currency": "ARS"},
             {"service_type_id": 2, "name": "Livre Ahorro", "fare": 1000.0, "currency": "ARS"},
         ],
         "distance_km": 2.0,
