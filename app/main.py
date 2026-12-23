@@ -74,6 +74,11 @@ async def lifespan(app: FastAPI):
         patch_whatsapp_prompt()
     except Exception as exc:  # noqa: BLE001
         print(f">>> [WA PROMPT] import/err: {type(exc).__name__}", flush=True)
+    try:
+        from app.voice.agent_rules_patch import patch_passenger_and_whatsapp_agents
+        patch_passenger_and_whatsapp_agents()
+    except Exception as exc:  # noqa: BLE001
+        print(f">>> [AGENT RULES] import/err: {type(exc).__name__}", flush=True)
     outbox_task = None
     if os.getenv("OUTBOX_WORKER_ENABLED", "true").lower() == "true":
         outbox_task = asyncio.create_task(_outbox_loop())
