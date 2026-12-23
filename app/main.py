@@ -65,6 +65,11 @@ async def lifespan(app: FastAPI):
     except Exception as exc:  # noqa: BLE001
         print(f">>> [DRIVER MSG TOOL] import/err: {type(exc).__name__}", flush=True)
     try:
+        from app.voice.passenger_name_tool import register_passenger_name_tool
+        register_passenger_name_tool()
+    except Exception as exc:  # noqa: BLE001
+        print(f">>> [NAME TOOL] import/err: {type(exc).__name__}", flush=True)
+    try:
         from app.voice.driver_agent_prompt import patch_driver_agent
         patch_driver_agent()
     except Exception as exc:  # noqa: BLE001
