@@ -1309,7 +1309,7 @@ def _confirm_pending(query: str, user_id: str, chat_id: str | None) -> str | Non
         return None
     if _CANCEL_RE.match(query or ""):
         _PENDING_TRIPS.pop(chat_id, None)
-        return "Listo, descarté la propuesta. No se creó ningún viaje."
+        return "Listo, descarté la propuesta. No se cambió ni se envió nada."
     if pending.get("kind") == "choose":
         pick = None
         low = (query or "").strip().lower()
@@ -1335,6 +1335,12 @@ def _confirm_pending(query: str, user_id: str, chat_id: str | None) -> str | Non
     _PENDING_TRIPS.pop(chat_id, None)
     if pending.get("kind") == "cancel":
         return _execute_cancel(pending["trip_id"], user_id)
+    if pending.get("kind") == "edit":
+        from app.chat.livi_admin_actions import execute_edit
+        return execute_edit(pending)
+    if pending.get("kind") == "whatsapp":
+        from app.chat.livi_admin_actions import execute_whatsapp
+        return execute_whatsapp(pending)
     payload = pending["payload"]
     try:
         with get_cursor() as cur:
@@ -1352,9 +1358,15 @@ def _run_tool_chain(system_prompt: str, chat_messages: list[dict], user_id: str 
     from app.chat.admin_lookup import TOOL_SPECS, execute_tool
     from app.llm import call_log
 
-    specs = TOOL_SPECS + TRIP_TOOL_SPECS
+    from app.chat.livi_admin_actions import EDIT_TOOL_SPECS, propose_edit, propose_whatsapp
+    specs = TOOL_SPECS + TRIP_TOOL_SPECS + EDIT_TOOL_SPECS
 
     def execute(name: str, args: dict) -> str:
+        if name in ("proponer_edicion", "proponer_whatsapp"):
+            reply, pending = (propose_edit if name == "proponer_edicion" else propose_whatsapp)(args)
+            if pending and chat_id:
+                _PENDING_TRIPS[chat_id] = {**pending, "user_id": str(user_id or ""), "expires": time.time() + 600}
+            return reply
         if name in ("cotizar_viaje", "proponer_viaje", "cancelar_viaje"):
             return _trip_tool(name, args, user_id or "", chat_id)
         if name == "cambiar_disponibilidad_chofer":
