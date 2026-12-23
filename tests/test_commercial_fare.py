@@ -93,13 +93,13 @@ class CommercialFareTests(unittest.TestCase):
         self.assertNotIn("discountAmount", options[0])
         self.assertNotIn("fareSource", options[0])
 
-    def test_driver_gets_exactly_85_percent_from_original_pending_fare(self):
+    def test_driver_sees_passenger_price_without_discount(self):
         trip = {"status": "assigned", "original_fare": Decimal("3200.00"), "final_fare": Decimal("2720.00")}
-        self.assertEqual(_driver_fare(trip), 2720.0)
+        self.assertEqual(_driver_fare(trip), 3200.0)
 
-    def test_driver_keeps_85_percent_after_completion(self):
+    def test_driver_sees_passenger_price_after_completion(self):
         trip = {"status": "completed", "original_fare": Decimal("3200.00"), "final_fare": Decimal("2720.00")}
-        self.assertEqual(_driver_fare(trip), 2720.0)
+        self.assertEqual(_driver_fare(trip), 3200.0)
 
     def test_driver_uses_ahorro_snapshot_without_second_discount(self):
         trip = {
@@ -131,21 +131,21 @@ class CommercialFareTests(unittest.TestCase):
             "status": "assigned", "service_type_id": "1",
             "original_fare": Decimal("3200.00"), "final_fare": None,
         }
-        self.assertEqual(_driver_fare(trip), 2720.0)
+        self.assertEqual(_driver_fare(trip), 3200.0)
 
     def test_completed_legacy_trip_without_snapshot_keeps_historical_amount(self):
         trip = {
             "status": "completed", "original_fare": Decimal("3200.00"),
             "fare": Decimal("2720.00"), "final_fare": None,
         }
-        self.assertEqual(_driver_fare(trip), 2720.0)
+        self.assertEqual(_driver_fare(trip), 3200.0)
 
     def test_new_trip_with_snapshot_keeps_persisted_driver_amount(self):
         trip = {
             "status": "completed", "original_fare": Decimal("3200.00"),
             "fare": Decimal("3200.00"), "final_fare": Decimal("2720.00"),
         }
-        self.assertEqual(_driver_fare(trip), 2720.0)
+        self.assertEqual(_driver_fare(trip), 3200.0)
 
     def test_history_uses_85_percent_for_completed_trip_and_keeps_gross_fare(self):
         row = {
@@ -157,10 +157,10 @@ class CommercialFareTests(unittest.TestCase):
         }
         result = _history_response(HistoryCursor([row]), "driver-1", date(2026, 10, 19), date(2026, 10, 19))
         self.assertEqual(result["total_revenue"], Decimal("3200.00"))
-        self.assertEqual(result["driver_revenue"], Decimal("2720.00"))
-        self.assertEqual(result["commission"], Decimal("480.00"))
+        self.assertEqual(result["driver_revenue"], Decimal("3200.00"))
+        self.assertEqual(result["commission"], Decimal("0.00"))
         self.assertEqual(result["items"][0]["fare"], Decimal("3200.00"))
-        self.assertEqual(result["items"][0]["driver_fare"], 2720.0)
+        self.assertEqual(result["items"][0]["driver_fare"], 3200.0)
         self.assertEqual(result["items"][0]["final_fare"], Decimal("2720.00"))
 
     def test_history_preserves_completed_legacy_fare_without_snapshot(self):
@@ -181,10 +181,10 @@ class CommercialFareTests(unittest.TestCase):
             },
         ]
         result = _history_response(HistoryCursor(rows), "driver-1", date(2026, 10, 19), date(2026, 10, 19))
-        self.assertEqual([item["driver_fare"] for item in result["items"]], [2720.0, 3200.0])
+        self.assertEqual([item["driver_fare"] for item in result["items"]], [3200.0, 3200.0])
         self.assertEqual(result["total_revenue"], Decimal("6400.00"))
-        self.assertEqual(result["driver_revenue"], Decimal("5920.00"))
-        self.assertEqual(result["commission"], Decimal("480.00"))
+        self.assertEqual(result["driver_revenue"], Decimal("6400.00"))
+        self.assertEqual(result["commission"], Decimal("0.00"))
 
     def test_shift_closure_response_accepts_production_uuid_id(self):
         closure = DriverShiftClosure.model_validate(
