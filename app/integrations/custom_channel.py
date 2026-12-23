@@ -41,13 +41,14 @@ async def _send(text: str, user: str, phone: str, conversation_id: str | None = 
         cur.execute(
             """SELECT TRIM(CONCAT_WS(' ', first_name, NULLIF(last_name, '-'))) AS passenger_name
                FROM livre_crm_passengers
-               WHERE regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') = %s
-                  OR regexp_replace(COALESCE(whatsapp_user, ''), '[^0-9]', '', 'g') = %s
+               WHERE (RIGHT(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) = RIGHT(%s, 10)
+                  OR RIGHT(regexp_replace(COALESCE(whatsapp_user, ''), '[^0-9]', '', 'g'), 10) = RIGHT(%s, 10))
+                 AND COALESCE(TRIM(first_name), '') <> ''
                ORDER BY updated_at DESC NULLS LAST LIMIT 1""",
             (identity_digits, identity_digits),
         )
         row = cur.fetchone()
-        saved_name = str((row or {}).get("passenger_name") or "").strip()
+        saved_name = (str((row or {}).get("passenger_name") or "").strip().split() or [""])[0]
     payload = {
         "data": {"type": "user_message", "text": text, "user_identifier": user},
         "user_message_id": f"livre_{uuid.uuid4().hex}",
