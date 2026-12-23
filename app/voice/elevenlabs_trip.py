@@ -609,13 +609,17 @@ def _upsert_crm_passenger(name: str, phone: str, whatsapp_user: str, overwrite: 
             """UPDATE livre_crm_passengers
                SET first_name=%s, last_name=%s, whatsapp_user=%s,
                    raw_payload=%s::jsonb, updated_at=NOW()
-               WHERE (phone=%s OR whatsapp_user=%s)
+               WHERE (RIGHT(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) = RIGHT(regexp_replace(%s, '[^0-9]', '', 'g'), 10)
+                   OR RIGHT(regexp_replace(COALESCE(whatsapp_user, ''), '[^0-9]', '', 'g'), 10) = RIGHT(regexp_replace(%s, '[^0-9]', '', 'g'), 10))
                  AND (%s OR COALESCE(TRIM(first_name), '') = '')""",
             (first_name, last_name, whatsapp_user, json.dumps({"source": "whatsapp"}), effective_phone, whatsapp_user, overwrite),
         )
         if cur.rowcount == 0:
             cur.execute(
-                "SELECT 1 FROM livre_crm_passengers WHERE phone=%s OR whatsapp_user=%s LIMIT 1",
+                """SELECT 1 FROM livre_crm_passengers
+                   WHERE RIGHT(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) = RIGHT(regexp_replace(%s, '[^0-9]', '', 'g'), 10)
+                      OR RIGHT(regexp_replace(COALESCE(whatsapp_user, ''), '[^0-9]', '', 'g'), 10) = RIGHT(regexp_replace(%s, '[^0-9]', '', 'g'), 10)
+                   LIMIT 1""",
                 (effective_phone, whatsapp_user),
             )
             if cur.fetchone():
@@ -917,32 +921,36 @@ def _run_local_quote(origen: str, destino: str, coordinates: dict | None = None,
 
 
 def _saved_passenger_name(phone: str, whatsapp_user: str) -> str:
-    """Nombre guardado del pasajero (CRM o viajes/cotizaciones previos), buscado por teléfono o usuario."""
-    phone_digits = re.sub(r"\D", "", phone or whatsapp_user or "")
-    if not phone_digits:
+    """Nombre del pasajero tal como está en la base (Clientes del dashboard).
+
+    Se compara por los últimos 10 dígitos: la base puede tener "2914..." y WhatsApp
+    manda "549291...". Solo si no está en Clientes se usa el último viaje.
+    """
+    digits = [re.sub(r"\D", "", v or "") for v in (phone, whatsapp_user)]
+    keys = sorted({d[-10:] for d in digits if len(d) >= 8})
+    if not keys:
         return ""
     try:
         with get_cursor() as cur:
             cur.execute(
-                """SELECT TRIM(CONCAT_WS(' ', first_name, NULLIF(last_name, '-'))) AS passenger_name, 1 AS prio
+                """SELECT first_name
                    FROM livre_crm_passengers
-                   WHERE (regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') = %s
-                      OR regexp_replace(COALESCE(whatsapp_user, ''), '[^0-9]', '', 'g') = %s)
+                   WHERE (RIGHT(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) = ANY(%s)
+                       OR RIGHT(regexp_replace(COALESCE(whatsapp_user, ''), '[^0-9]', '', 'g'), 10) = ANY(%s))
                      AND COALESCE(TRIM(first_name), '') <> ''
-                   UNION ALL
-                   SELECT passenger_name, 2 AS prio
-                   FROM livi_trips
-                   WHERE (regexp_replace(COALESCE(whatsapp_phone, ''), '[^0-9]', '', 'g') = %s
-                       OR regexp_replace(COALESCE(whatsapp_user, ''), '[^0-9]', '', 'g') = %s)
-                     AND passenger_name IS NOT NULL AND passenger_name <> ''
-                   UNION ALL
-                   SELECT passenger_name, 3 AS prio
-                   FROM livi_whatsapp_quotes
-                   WHERE (regexp_replace(COALESCE(whatsapp_phone, ''), '[^0-9]', '', 'g') = %s
-                       OR regexp_replace(COALESCE(whatsapp_user, ''), '[^0-9]', '', 'g') = %s)
-                     AND passenger_name IS NOT NULL AND passenger_name <> ''
-                   ORDER BY prio LIMIT 1""",
-                (phone_digits,) * 6,
+                   ORDER BY updated_at DESC NULLS LAST LIMIT 1""",
+                (keys, keys),
+            )
+            row = cur.fetchone()
+            if row:
+                return _first_name(row.get("first_name"))
+            cur.execute(
+                """SELECT passenger_name FROM livi_trips
+                   WHERE (RIGHT(regexp_replace(COALESCE(whatsapp_phone, ''), '[^0-9]', '', 'g'), 10) = ANY(%s)
+                       OR RIGHT(regexp_replace(COALESCE(whatsapp_user, ''), '[^0-9]', '', 'g'), 10) = ANY(%s))
+                     AND COALESCE(passenger_name, '') <> ''
+                   ORDER BY created_at DESC NULLS LAST LIMIT 1""",
+                (keys, keys),
             )
             row = cur.fetchone()
             return _first_name(row.get("passenger_name")) if row else ""
