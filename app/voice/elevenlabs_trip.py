@@ -592,7 +592,12 @@ def _save_whatsapp_quote(
     return quote_id
 
 
-def _upsert_crm_passenger(name: str, phone: str, whatsapp_user: str) -> None:
+def _upsert_crm_passenger(name: str, phone: str, whatsapp_user: str, overwrite: bool = False) -> None:
+    """Guarda el nombre del contacto de WhatsApp.
+
+    Sin overwrite solo completa un contacto sin nombre: un viaje pedido para otra
+    persona ("es para José") no debe cambiar cómo se llama quien escribe.
+    """
     effective_phone = phone.strip() or whatsapp_user.strip()
     if not effective_phone:
         raise ValueError("No se recibió la identidad real de WhatsApp")
@@ -604,10 +609,17 @@ def _upsert_crm_passenger(name: str, phone: str, whatsapp_user: str) -> None:
             """UPDATE livre_crm_passengers
                SET first_name=%s, last_name=%s, whatsapp_user=%s,
                    raw_payload=%s::jsonb, updated_at=NOW()
-               WHERE phone=%s OR whatsapp_user=%s""",
-            (first_name, last_name, whatsapp_user, json.dumps({"source": "whatsapp"}), effective_phone, whatsapp_user),
+               WHERE (phone=%s OR whatsapp_user=%s)
+                 AND (%s OR COALESCE(TRIM(first_name), '') = '')""",
+            (first_name, last_name, whatsapp_user, json.dumps({"source": "whatsapp"}), effective_phone, whatsapp_user, overwrite),
         )
         if cur.rowcount == 0:
+            cur.execute(
+                "SELECT 1 FROM livre_crm_passengers WHERE phone=%s OR whatsapp_user=%s LIMIT 1",
+                (effective_phone, whatsapp_user),
+            )
+            if cur.fetchone():
+                return
             cur.execute(
                 """INSERT INTO livre_crm_passengers
                    (first_name, last_name, phone, whatsapp_user, raw_payload, updated_at)
@@ -912,23 +924,24 @@ def _saved_passenger_name(phone: str, whatsapp_user: str) -> str:
     try:
         with get_cursor() as cur:
             cur.execute(
-                """SELECT TRIM(CONCAT_WS(' ', first_name, NULLIF(last_name, '-'))) AS passenger_name
+                """SELECT TRIM(CONCAT_WS(' ', first_name, NULLIF(last_name, '-'))) AS passenger_name, 1 AS prio
                    FROM livre_crm_passengers
-                   WHERE regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') = %s
-                      OR regexp_replace(COALESCE(whatsapp_user, ''), '[^0-9]', '', 'g') = %s
+                   WHERE (regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') = %s
+                      OR regexp_replace(COALESCE(whatsapp_user, ''), '[^0-9]', '', 'g') = %s)
+                     AND COALESCE(TRIM(first_name), '') <> ''
                    UNION ALL
-                   SELECT passenger_name
+                   SELECT passenger_name, 2 AS prio
                    FROM livi_trips
                    WHERE (regexp_replace(COALESCE(whatsapp_phone, ''), '[^0-9]', '', 'g') = %s
                        OR regexp_replace(COALESCE(whatsapp_user, ''), '[^0-9]', '', 'g') = %s)
                      AND passenger_name IS NOT NULL AND passenger_name <> ''
                    UNION ALL
-                   SELECT passenger_name
+                   SELECT passenger_name, 3 AS prio
                    FROM livi_whatsapp_quotes
                    WHERE (regexp_replace(COALESCE(whatsapp_phone, ''), '[^0-9]', '', 'g') = %s
                        OR regexp_replace(COALESCE(whatsapp_user, ''), '[^0-9]', '', 'g') = %s)
                      AND passenger_name IS NOT NULL AND passenger_name <> ''
-                   ORDER BY passenger_name NULLS LAST LIMIT 1""",
+                   ORDER BY prio LIMIT 1""",
                 (phone_digits,) * 6,
             )
             row = cur.fetchone()
@@ -1871,6 +1884,28 @@ async def elevenlabs_passenger_trip_check(request: Request):
         "trip_id": trip.get("id"),
         "status": trip.get("status"),
     }
+
+
+@router.post("/passenger-name")
+async def elevenlabs_passenger_name(request: Request):
+    """Tool de WhatsApp: el pasajero dice cómo se llama y ese nombre pasa a ser el suyo."""
+    raw_body = await request.body()
+    tool_secret = os.getenv("ELEVENLABS_CANCEL_TOOL_SECRET", "")
+    if not (tool_secret and hmac.compare_digest(request.headers.get("x-livre-tool-secret", ""), tool_secret)):
+        raise HTTPException(status_code=401, detail="Secreto de herramienta inválido")
+    body = json.loads(raw_body.decode("utf-8") or "{}")
+    parameters = body.get("parameters", {}) or {}
+    phone = re.sub(r"\D", "", str(body.get("whatsapp_phone") or parameters.get("whatsapp_phone") or ""))
+    name = " ".join(str(body.get("name") or parameters.get("name") or "").split())[:160]
+    if not phone or not name:
+        return {"result": "No pude guardar el nombre. Pedile que lo repita."}
+    try:
+        _upsert_crm_passenger(name, phone, phone, overwrite=True)
+    except Exception as exc:  # noqa: BLE001
+        log.error("[ELEVEN NAME] no se pudo guardar: %s", exc)
+        return {"result": "No pude guardar el nombre ahora, pero usalo en esta conversación."}
+    log.info("[ELEVEN NAME] phone_fp=%s actualizado", _diag_identity(phone))
+    return {"result": f"Listo, se llama {_first_name(name)}. Llamalo así de ahora en más."}
 
 
 @router.post("/passenger-message")
