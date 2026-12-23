@@ -199,7 +199,12 @@ def passenger_voice_session(request: Request, name: str | None = None, user: dic
         raise HTTPException(status_code=502, detail="No pudimos conectar con Livi, probá de nuevo")
     return {
         "signed_url": response.json().get("signed_url"),
-        "dynamic_variables": {"passenger_name": (str((user or {}).get("name") or "").strip() or (name or "").strip()[:40].split(" ")[0] or "Pasajero")},
+        "dynamic_variables": {
+            "passenger_name": (str((user or {}).get("name") or "").strip() or (name or "").strip()[:40].split(" ")[0] or "Pasajero"),
+            # La app los reemplaza con el viaje real; estos valores evitan que falten.
+            "saludo": "Hola, soy Livi. ¿A dónde querés ir? Decime el origen y el destino.",
+            "viaje_actual": "sin viaje abierto",
+        },
     }
 
 
