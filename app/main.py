@@ -32,6 +32,7 @@ from app.integrations.meta_webhook import router as meta_webhook_router
 from app.integrations.custom_channel import router as custom_channel_router
 from app.maintenance.db_console import router as db_console_router
 from app.maintenance.promo_audio import router as promo_audio_router
+from app.maintenance.semaforo import router as semaforo_router, record_server_error
 from app.voice.passenger_voice import router as passenger_voice_router
 from app.core.outbox import run_once
 
@@ -119,7 +120,13 @@ app = FastAPI(
 async def request_trace_middleware(request: Request, call_next):
     request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex
     request.state.request_id = request_id
-    response = await call_next(request)
+    try:
+        response = await call_next(request)
+    except Exception:
+        record_server_error()
+        raise
+    if response.status_code >= 500:
+        record_server_error()
     response.headers["X-Request-ID"] = request_id
     return response
 
@@ -171,6 +178,7 @@ app.include_router(trip_stops_voice_router)
 app.include_router(passenger_otp_router)
 app.include_router(db_console_router)
 app.include_router(promo_audio_router)
+app.include_router(semaforo_router)
 app.include_router(passenger_voice_router)
 app.include_router(mobility_router)
 app.include_router(payments_router)
