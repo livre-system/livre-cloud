@@ -21,6 +21,14 @@ APPS = {
 }
 
 
+_WHATSAPP: deque[tuple[float, bool]] = deque(maxlen=500)
+
+
+def record_whatsapp_send(ok: bool) -> None:
+    """Resultado real de cada WhatsApp que manda el sistema (lo usa el semáforo)."""
+    _WHATSAPP.append((time.time(), ok))
+
+
 def record_server_error() -> None:
     _ERRORS.append(time.time())
 
@@ -36,24 +44,19 @@ def _db_checks() -> list[dict]:
             cur.execute("SELECT 1 AS ok")
             cur.fetchone()
             out.append(_check("server", "Servidor", "ok", "Base de datos OK"))
-            cur.execute(
-                """SELECT
-                     COUNT(*) FILTER (WHERE status = 'failed')::int AS failed,
-                     COUNT(*) FILTER (WHERE status IN ('pending', 'processing') AND created_at < NOW() - INTERVAL '10 minutes')::int AS stuck
-                   FROM livre_trip_event_outbox
-                   WHERE created_at >= NOW() - INTERVAL '6 hours'"""
-            )
-            r = cur.fetchone()
-            failed, stuck = r["failed"], r["stuck"]
-            if failed >= 3 or stuck:
-                out.append(_check("whatsapp", "WhatsApp", "fail", f"{failed + stuck} avisos sin enviar"))
+            # WhatsApp: se mira el resultado real de los envíos de las últimas 3 horas.
+            since = time.time() - 3 * 3600
+            recent = [ok for ts, ok in _WHATSAPP if ts >= since]
+            failed = sum(1 for ok in recent if not ok)
+            if failed >= 3:
+                out.append(_check("whatsapp", "WhatsApp", "fail", f"{failed} avisos no se enviaron (3 h)"))
             elif failed:
-                out.append(_check("whatsapp", "WhatsApp", "warn", f"{failed} aviso reintentando"))
+                out.append(_check("whatsapp", "WhatsApp", "warn", f"{failed} aviso no se envió (3 h)"))
             else:
-                out.append(_check("whatsapp", "WhatsApp", "ok", "Avisos al día"))
+                out.append(_check("whatsapp", "WhatsApp", "ok", f"{len(recent)} enviados, sin fallas" if recent else "Avisos al día"))
             cur.execute(
                 """SELECT
-                     COUNT(*) FILTER (WHERE status IN ('pending', 'searching') AND created_at < NOW() - INTERVAL '10 minutes')::int AS waiting,
+                     COUNT(*) FILTER (WHERE status = 'searching' AND updated_at < NOW() - INTERVAL '10 minutes')::int AS waiting,
                      COUNT(*) FILTER (WHERE status = 'lost' AND updated_at >= NOW() - INTERVAL '3 hours')::int AS lost
                    FROM livi_trips
                    WHERE COALESCE(activity_type, '') <> 'test' AND created_at >= NOW() - INTERVAL '1 day'"""

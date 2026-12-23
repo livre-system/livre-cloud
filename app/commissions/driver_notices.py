@@ -152,7 +152,8 @@ def _send_template(recipient: str, summary: dict, start: date, end: date) -> int
         ],
         "agent_id": ELEVENLABS_AGENT_ID,
     }
-    response = httpx.post(
+    from app.voice.elevenlabs_trip import _wa_post
+    response = _wa_post(
         ELEVENLABS_API_URL,
         headers={"xi-api-key": api_key, "Content-Type": "application/json"},
         json=payload,
