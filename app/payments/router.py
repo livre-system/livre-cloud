@@ -78,6 +78,16 @@ def _complete_payment(row: dict) -> dict:
     if row["status"] != "approved":
         raise HTTPException(status_code=409, detail="El pago todavía no está aprobado")
     if row.get("trip_id"):
+        # Viaje creado antes de pagar: recién ahora se libera a los choferes.
+        with get_cursor() as cur:
+            cur.execute(
+                """UPDATE livi_trips
+                   SET status = CASE WHEN scheduled_at IS NOT NULL AND scheduled_at > NOW() THEN 'scheduled' ELSE 'searching' END,
+                       updated_at = NOW()
+                   WHERE id = %s AND status = 'pending'""",
+                (row["trip_id"],),
+            )
+            cur.execute("UPDATE livi_payments SET completed_at = COALESCE(completed_at, NOW()) WHERE id = %s", (row["id"],))
         return {"trip_id": row["trip_id"], "tracking_url": _tracking_url(row.get("tracking_token")), "status": "approved"}
 
     source = row.get("source") or "whatsapp"
@@ -225,6 +235,74 @@ def passenger_payment_link(payload: dict, user: dict = Depends(require_auth)):
         "source": "passenger",
         "user_id": user["id"],
     })
+
+
+@router.post("/trip-link")
+def trip_mp_link(payload: dict, request: Request):
+    """Link de Mercado Pago para un viaje Ahorro ya pedido que espera el pago."""
+    ip = (request.headers.get("x-forwarded-for") or (request.client.host if request.client else "") or "anon").split(",")[0].strip()
+    payment_action_limiter.check(f"pay-trip:{ip}")
+    token = str(payload.get("tracking_token") or "").strip()
+    if not token:
+        raise HTTPException(status_code=422, detail="Falta el viaje")
+    _access_token()
+    with get_cursor() as cur:
+        cur.execute(
+            """SELECT id, status, conversation_id, whatsapp_user, original_fare, fare
+               FROM livi_trips WHERE tracking_token = %s""",
+            (token,),
+        )
+        trip = cur.fetchone()
+        if not trip:
+            raise HTTPException(status_code=404, detail="No encontramos el viaje")
+        if trip["status"] != "pending":
+            raise HTTPException(status_code=409, detail="Este viaje ya no espera un pago")
+        amount = Decimal(str(trip["original_fare"] if trip["original_fare"] is not None else trip["fare"]))
+        cur.execute(
+            """SELECT external_reference, init_point FROM livi_payments
+               WHERE trip_id = %s AND status = 'created' AND init_point IS NOT NULL
+               ORDER BY id DESC LIMIT 1""",
+            (trip["id"],),
+        )
+        existing = cur.fetchone()
+        if existing:
+            return {"payment_url": existing["init_point"], "reference": existing["external_reference"], "amount": float(amount)}
+        cur.execute("UPDATE livi_payments SET status = 'cancelled' WHERE trip_id = %s AND status = 'created'", (trip["id"],))
+        reference = _reference()
+        cur.execute(
+            """INSERT INTO livi_payments
+               (provider, source, quote_id, conversation_id, whatsapp_user, service_type_id, amount, status,
+                external_reference, trip_id, tracking_token)
+               VALUES ('mercadopago', 'passenger', %s, %s, %s, 2, %s, 'created', %s, %s, %s) RETURNING id""",
+            (f"trip:{trip['id']}:{reference[-8:]}", trip["conversation_id"] or f"trip:{trip['id']}",
+             trip["whatsapp_user"] or "web", amount, reference, trip["id"], token),
+        )
+        payment_id = cur.fetchone()["id"]
+    preference = {
+        "items": [{"title": "Viaje Livre Ahorro", "quantity": 1, "currency_id": "ARS", "unit_price": float(amount)}],
+        "external_reference": reference,
+        "notification_url": f"{PUBLIC_API_URL}/payments/mercadopago/webhook",
+        "back_urls": {k: f"{PASSENGER_PAYMENT_URL}?reference={reference}" for k in ("success", "pending", "failure")},
+        "auto_return": "approved",
+        "metadata": {"payment_id": payment_id, "trip_id": trip["id"], "service_type_id": 2},
+    }
+    try:
+        response = httpx.post(f"{MERCADOPAGO_API}/checkout/preferences", headers=_provider_headers(), json=preference, timeout=20.0)
+        response.raise_for_status()
+        provider = response.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        with get_cursor() as cur:
+            cur.execute("UPDATE livi_payments SET status = 'failed' WHERE id = %s", (payment_id,))
+        raise HTTPException(status_code=502, detail="Mercado Pago no pudo crear el link") from exc
+    init_point = provider.get("init_point")
+    if not init_point:
+        raise HTTPException(status_code=502, detail="Mercado Pago no devolvió un link de pago")
+    with get_cursor() as cur:
+        cur.execute(
+            "UPDATE livi_payments SET provider_preference_id = %s, init_point = %s, provider_response = %s::jsonb WHERE id = %s",
+            (provider.get("id"), init_point, json.dumps(provider), payment_id),
+        )
+    return {"payment_url": init_point, "reference": reference, "amount": float(amount)}
 
 
 @router.post("/passenger/mp-link")

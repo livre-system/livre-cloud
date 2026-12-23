@@ -438,7 +438,10 @@ def request_trip(payload: TripRequest, request: Request, cur=Depends(get_cursor_
             service_type_name=None,
             activity_type=payload.activity_type,
             source="web",
-            status="scheduled" if payload.scheduled_at and payload.scheduled_at > datetime.now(payload.scheduled_at.tzinfo) else "searching",
+            # Livre Ahorro desde la app se paga antes: queda "pending" (los choferes no lo ven)
+            # hasta que Mercado Pago apruebe el pago.
+            status="pending" if (payload.source or "") == "passenger" and str(payload.service_type_id or "2") == "2"
+            else "scheduled" if payload.scheduled_at and payload.scheduled_at > datetime.now(payload.scheduled_at.tzinfo) else "searching",
             scheduled_at=payload.scheduled_at,
             coordinates={
                 "origen_latitude": coordinates["origen_latitude"],
