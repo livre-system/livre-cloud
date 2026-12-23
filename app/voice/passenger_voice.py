@@ -1,6 +1,6 @@
 """Livi para pasajeros (voz en la app web).
 
-- GET  /passenger/voice/session  -> URL firmada para abrir la conversación (solo pasajeros logueados).
+- GET  /passenger/voice/session  -> URL firmada para abrir la conversación (con o sin cuenta; sin cuenta, limitado por IP).
 - POST /passenger/voice/agent    -> crea el agente de voz de pasajeros en ElevenLabs (admin).
 
 Las herramientas (cotizar, pedir, estado, cancelar) se ejecutan en el navegador del pasajero,
@@ -9,11 +9,12 @@ usando los mismos endpoints y reglas que la pantalla, así no hay un segundo cam
 import hmac
 import logging
 import os
+import time
 
 import httpx
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 
-from app.core.jwt import require_auth
+from app.core.jwt import optional_auth
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/passenger/voice", tags=["passenger-voice"])
@@ -152,8 +153,34 @@ def _api_key() -> str:
     return key
 
 
+# Sin cuenta: cada conexión gasta ElevenLabs, así que se limita por IP.
+_ANON_WINDOW_SECONDS = 3600
+_ANON_MAX_SESSIONS = 12
+_anon_sessions: dict[str, list[float]] = {}
+
+
+def _client_ip(request: Request) -> str:
+    forwarded = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    return forwarded or (request.client.host if request.client else "unknown")
+
+
+def _check_anon_limit(ip: str) -> None:
+    now = time.time()
+    recent = [t for t in _anon_sessions.get(ip, []) if now - t < _ANON_WINDOW_SECONDS]
+    if len(recent) >= _ANON_MAX_SESSIONS:
+        _anon_sessions[ip] = recent
+        raise HTTPException(status_code=429, detail="Hablaste mucho con Livi. Probá de nuevo en un rato.")
+    recent.append(now)
+    _anon_sessions[ip] = recent
+    if len(_anon_sessions) > 5000:
+        for key in [k for k, v in _anon_sessions.items() if not v or now - v[-1] >= _ANON_WINDOW_SECONDS]:
+            _anon_sessions.pop(key, None)
+
+
 @router.get("/session")
-def passenger_voice_session(user: dict = Depends(require_auth)):
+def passenger_voice_session(request: Request, name: str | None = None, user: dict | None = Depends(optional_auth)):
+    if not user:
+        _check_anon_limit(_client_ip(request))
     agent_id = os.getenv("PASSENGER_VOICE_AGENT_ID", "").strip()
     if not agent_id:
         raise HTTPException(status_code=503, detail="Livi no está disponible en este momento")
@@ -172,7 +199,7 @@ def passenger_voice_session(user: dict = Depends(require_auth)):
         raise HTTPException(status_code=502, detail="No pudimos conectar con Livi, probá de nuevo")
     return {
         "signed_url": response.json().get("signed_url"),
-        "dynamic_variables": {"passenger_name": str(user.get("name") or "Pasajero")},
+        "dynamic_variables": {"passenger_name": (str((user or {}).get("name") or "").strip() or (name or "").strip()[:40].split(" ")[0] or "Pasajero")},
     }
 
 
