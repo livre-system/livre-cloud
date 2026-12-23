@@ -127,6 +127,13 @@ def _replace_in(obj, counter: list):
     return obj
 
 
+def _diff(old, new):
+    """Solo las partes que cambiaron (la API no acepta reenviar tools y tool_ids juntos)."""
+    if isinstance(old, dict) and isinstance(new, dict):
+        return {k: _diff(old.get(k), v) for k, v in new.items() if old.get(k) != v}
+    return new
+
+
 def replace_whatsapp_question() -> None:
     key = os.getenv("ELEVENLABS_API_KEY")
     agent = os.getenv("ELEVENLABS_AGENT_ID", "").strip()
@@ -144,7 +151,7 @@ def replace_whatsapp_question() -> None:
             hits: list = []
             new = _replace_in(data[section], hits)
             if hits:
-                body[section] = new
+                body[section] = _diff(data[section], new)
                 where.append(f"{section}:{len(hits)}")
         # Las herramientas son recursos aparte: también pueden tener la pregunta.
         tool_ids = (((data.get("conversation_config") or {}).get("agent") or {}).get("prompt") or {}).get("tool_ids") or []
