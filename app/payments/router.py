@@ -227,12 +227,41 @@ def passenger_payment_link(payload: dict, user: dict = Depends(require_auth)):
     })
 
 
+@router.post("/passenger/mp-link")
+def passenger_mp_link(payload: dict, request: Request):
+    """App de pasajeros sin cuenta: devuelve directo el link de Mercado Pago para Livre Ahorro."""
+    ip = (request.headers.get("x-forwarded-for") or (request.client.host if request.client else "") or "anon").split(",")[0].strip()
+    payment_action_limiter.check(f"pay-web:{ip}")
+    origin = str(payload.get("origin") or "").strip()
+    destination = str(payload.get("destination") or "").strip()
+    if not origin or not destination:
+        raise HTTPException(status_code=422, detail="Faltan origen o destino")
+    quote = _run_local_quote(origin, destination)
+    if quote.get("error"):
+        raise HTTPException(status_code=422, detail="No pudimos calcular el viaje")
+    options = [item for item in quote.get("options", []) if str(item.get("transportTypeId")) in {"1", "2"}]
+    phone = "".join(ch for ch in str(payload.get("phone") or "") if ch.isdigit())
+    name = " ".join(str(payload.get("name") or "").split())[:160]
+    conversation_id = f"web_{uuid.uuid4()}"
+    passenger_key = phone or f"web:{uuid.uuid4().hex[:12]}"
+    quote_id = _save_whatsapp_quote(
+        conversation_id=conversation_id, whatsapp_user=passenger_key, whatsapp_phone=phone,
+        origen=origin, destino=destination, options=options, passenger_name=name, source="passenger",
+    )
+    result = create_mercadopago_link({
+        "service_type_id": "2", "quote_id": quote_id, "conversation_id": conversation_id,
+        "whatsapp_user": passenger_key, "source": "passenger",
+    })
+    return {"payment_url": result["payment_url"], "reference": result["reference"], "amount": result["amount"]}
+
+
 @whatsapp_router.post("/payment-link")
 def whatsapp_payment_link(payload: dict, request: Request):
     """Tool de WhatsApp: devuelve el link para pagar Livre Ahorro."""
     result = create_mercadopago_link(payload, request)
     return {
-        "result": f"Link de pago de Livre Ahorro: {result.get('pay_url') or result['payment_url']}. Una vez aprobado, se confirma el viaje y se entrega el seguimiento.",
+        # Link directo de Mercado Pago: no pasa por la cuenta ni la billetera de Livre.
+        "result": f"Link de pago de Livre Ahorro (Mercado Pago): {result['payment_url']}. Una vez aprobado, se confirma el viaje y se entrega el seguimiento.",
         **result,
     }
 
