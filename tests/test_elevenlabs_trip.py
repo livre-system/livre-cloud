@@ -119,13 +119,13 @@ def test_save_trip_binds_scheduled_state_and_time(monkeypatch):
 
 def test_format_quote_message_numbers_options_and_uses_lines():
     message = trip._format_quote_message([
-        {"serviceName": "Livre Premium", "pricePointToPoint": 4410},
+        {"serviceName": "Livre Express", "pricePointToPoint": 4410},
         {"serviceName": "Livre Ahorro", "pricePointToPoint": 3308},
     ])
 
     assert message == (
         "Estas son las opciones para tu viaje:\n"
-        "1. Livre Premium: $4410 (Efectivo)\n"
+        "1. Livre Express: $4410 (Efectivo)\n"
         "2. Livre Ahorro: $3308 (Tarjeta/Mercado Pago)\n"
         "Elegí 1 o 2. 🚕"
     )

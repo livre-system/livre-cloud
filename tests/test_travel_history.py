@@ -35,7 +35,7 @@ def test_travel_history_filters_driver_and_exposes_premium_commission_contract()
 
     assert result["total"] == 1
     assert result["summary"]["commission_amount"] == 1500
-    assert result["commission_rule"].startswith("Sólo Premium")
+    assert result["commission_rule"].startswith("Sólo Express")
     assert result["drivers"] == [{"id": "driver-a", "name": "Chofer A"}]
     assert all("t.assigned_driver_user_id = %s" in query for query, _ in cur.calls[:3])
     assert all("t.service_type_id = '1'" in query for query, _ in cur.calls[1:3])

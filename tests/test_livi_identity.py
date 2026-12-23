@@ -33,7 +33,7 @@ def test_livi_quotes_trip_price_instead_of_searching_existing_trip(monkeypatch):
             "destination": "Láinez 871",
             "distance_km": 4.25,
             "options": [
-                {"service_type_id": 1, "name": "Livre Premium", "fare": 7000, "currency": "ARS", "payment_label": "Efectivo al conductor"},
+                {"service_type_id": 1, "name": "Livre Express", "fare": 7000, "currency": "ARS", "payment_label": "Efectivo al conductor"},
                 {"service_type_id": 2, "name": "Livre Ahorro", "fare": 5250, "currency": "ARS", "payment_label": "Mercado Pago al solicitar"},
             ],
         }
@@ -44,7 +44,7 @@ def test_livi_quotes_trip_price_instead_of_searching_existing_trip(monkeypatch):
 
     assert reply is not None
     assert "Tucumán 151 → Láinez 871" in reply
-    assert "Livre Premium" in reply
+    assert "Livre Express" in reply
     assert "$7000" in reply
     assert "Livre Ahorro" in reply
     assert "$5250" in reply

@@ -306,7 +306,7 @@ def compute_trip_quote(payload: TripQuoteRequest):
         "options": [
             {
                 "service_type_id": int(item["transportTypeId"]),
-                "name": "Livre Premium" if str(item["transportTypeId"]) == "1" else "Livre Ahorro",
+                "name": "Livre Express" if str(item["transportTypeId"]) == "1" else "Livre Ahorro",
                 "payment_method": "cash" if str(item["transportTypeId"]) == "1" else "mercado_pago",
                 "payment_label": "Efectivo al conductor" if str(item["transportTypeId"]) == "1" else "Mercado Pago al solicitar",
                 "fare": float(item["pricePointToPoint"]),
@@ -801,7 +801,7 @@ def _driver_trip_or_404(cur, trip_id: int, user: dict, include_terminal: bool = 
                t.tracking_location_updated_at,
                COALESCE(t.service_type_id, NULL)::integer AS service_type_id,
                COALESCE(t.service_type_name, CASE t.service_type_id
-                   WHEN '1' THEN 'Premium'
+                   WHEN '1' THEN 'Express'
                    WHEN '2' THEN 'Ahorro'
                    ELSE NULL
                END) AS service_type_name,
@@ -1167,7 +1167,7 @@ def driver_trips(cur=Depends(get_cursor_dep), user: dict = Depends(require_drive
                t.tracking_location_updated_at,
                COALESCE(t.service_type_id, NULL)::integer AS service_type_id,
                COALESCE(t.service_type_name, CASE t.service_type_id
-                   WHEN '1' THEN 'Premium'
+                   WHEN '1' THEN 'Express'
                    WHEN '2' THEN 'Ahorro'
                    ELSE NULL
                END) AS service_type_name,

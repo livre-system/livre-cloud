@@ -22,7 +22,7 @@ def _q(value: Decimal) -> Decimal:
 def fare_for_km(km: Decimal | float | str, price_per_km: Decimal | float | str,
                 fixed_cost: Decimal | float | str, *, ahorro: bool = False,
                 ahorro_discount_pct: Decimal | float | str = 0) -> Decimal:
-    """Tarifa Premium = km × precio por km + costo fijo. Ahorro = Premium con descuento."""
+    """Tarifa Express = km × precio por km + costo fijo. Ahorro = Express con descuento."""
     premium = Decimal(str(km)) * Decimal(str(price_per_km)) + Decimal(str(fixed_cost))
     if ahorro:
         premium = premium * (Decimal("1") - Decimal(str(ahorro_discount_pct)) / Decimal("100"))
