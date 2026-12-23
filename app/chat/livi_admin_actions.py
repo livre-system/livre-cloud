@@ -293,7 +293,7 @@ def execute_whatsapp(pending: dict) -> str:
         "agent_id": et.ELEVENLABS_AGENT_ID,
     }
     try:
-        response = httpx.post(et.ELEVENLABS_API_URL, headers={"xi-api-key": api_key, "Content-Type": "application/json"}, json=payload, timeout=20.0)
+        response = et._wa_post(et.ELEVENLABS_API_URL, headers={"xi-api-key": api_key, "Content-Type": "application/json"}, json=payload, timeout=20.0)
     except httpx.HTTPError:
         return "No pude enviar el WhatsApp: falló la conexión. Probá de nuevo."
     if response.is_error:

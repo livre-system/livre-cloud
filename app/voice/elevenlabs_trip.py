@@ -89,6 +89,25 @@ router = APIRouter(prefix="/elevenlabs", tags=["elevenlabs"])
 
 TRACKING_BASE_URL = os.getenv("PASSENGER_TRACKING_BASE_URL", os.getenv("PASSENGER_APP_URL", "https://livre-pasajeros-production.up.railway.app")).rstrip("/")
 ELEVENLABS_API_URL = "https://api.elevenlabs.io/v1/convai/whatsapp/outbound-message"
+
+
+def _wa_post(url, **kwargs):
+    """Envía un WhatsApp y anota si salió bien o mal (para el semáforo)."""
+    try:
+        response = httpx.post(url, **kwargs)
+    except Exception:
+        _wa_record(False)
+        raise
+    _wa_record(not response.is_error)
+    return response
+
+
+def _wa_record(ok: bool) -> None:
+    try:
+        from app.maintenance.semaforo import record_whatsapp_send
+        record_whatsapp_send(ok)
+    except Exception:  # noqa: BLE001
+        pass
 ELEVENLABS_AGENT_ID = os.getenv("ELEVENLABS_AGENT_ID", "agent_3701m0dfvnmmemptqcm2jym9wdvv")
 ELEVENLABS_WHATSAPP_PHONE_NUMBER_ID = os.getenv(
     "ELEVENLABS_WHATSAPP_PHONE_NUMBER_ID", "1364913613361192"
@@ -134,7 +153,7 @@ def send_arrival_template(trip: dict) -> str:
         "template_params": [{"type": "body", "parameters": []}],
         "agent_id": ELEVENLABS_AGENT_ID,
     }
-    response = httpx.post(
+    response = _wa_post(
         ELEVENLABS_API_URL,
         headers={"xi-api-key": api_key, "Content-Type": "application/json"},
         json=payload,
@@ -173,7 +192,7 @@ def send_rejection_message(trip: dict) -> str:
         "template_params": [{"type": "body", "parameters": [{"text": REJECTION_MESSAGE}]}],
         "agent_id": ELEVENLABS_AGENT_ID,
     }
-    response = httpx.post(
+    response = _wa_post(
         ELEVENLABS_API_URL,
         headers={"xi-api-key": api_key, "Content-Type": "application/json"},
         json=payload,
@@ -399,7 +418,7 @@ def send_tracking_message(trip: dict) -> str:
     }
 
     try:
-        response = httpx.post(
+        response = _wa_post(
             ELEVENLABS_API_URL,
             headers={"xi-api-key": api_key, "Content-Type": "application/json"},
             json=payload,
@@ -2033,7 +2052,7 @@ def send_driver_message_to_passenger(trip_id: int, message: str) -> bool:
         "template_params": [{"type": "body", "parameters": [{"text": text}]}],
         "agent_id": ELEVENLABS_AGENT_ID,
     }
-    response = httpx.post(
+    response = _wa_post(
         ELEVENLABS_API_URL,
         headers={"xi-api-key": api_key, "Content-Type": "application/json"},
         json=payload,
