@@ -13,7 +13,8 @@ MARKER = "[LIVRE-DRIVER-START]"
 END_MARKER = "[/LIVRE-DRIVER-START]"
 # Misma voz que Livi de pasajeros (anda fluida). El modelo "flash" con la latencia
 # al máximo y velocidad 1,15 hacía que Livi se trabara al empezar a hablar.
-TTS = {"model_id": "eleven_v4_turbo", "optimize_streaming_latency": 3, "speed": 1.0}
+# Mismo motor de voz que la demo de Estudio HASH (ver voice_profile.py).
+TTS = {"model_id": "eleven_flash_v2_5", "speed": 1.0}
 RULES = f"""{MARKER}
 Hablás con un conductor de Livre que se llama {{{{driver_first_name}}}}. Llamalo solo por ese nombre.
 - Tu primer mensaje es solo el saludo y la pregunta. Después ESPERÁ a que el conductor diga qué le pasa.
