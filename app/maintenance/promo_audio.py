@@ -26,6 +26,9 @@ def promo_tts(payload: dict = Body(...), user: dict = Depends(_require_crm_opera
     if not text:
         raise HTTPException(status_code=422, detail="Falta el texto")
     voice = os.getenv("ELEVENLABS_VOICE_ID", "2KrcT8wE5IyKnWz2nknz")
+    asked = str(payload.get("voice_id") or "")
+    if asked.isalnum() and 10 <= len(asked) <= 40:
+        voice = asked
     body = {
         "text": text,
         "model_id": str(payload.get("model_id") or "eleven_multilingual_v2"),
