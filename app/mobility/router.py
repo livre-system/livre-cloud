@@ -1590,8 +1590,10 @@ async def handie_voice_token(
     signed_url = response.json().get("signed_url")
     if not signed_url:
         raise HTTPException(status_code=502, detail="El asistente de voz no devolvió una URL de sesión")
+    from app.voice.conversation_token import conversation_token
     return {
         "signed_url": signed_url,
+        "conversation_token": conversation_token(ELEVENLABS_DRIVER_AGENT_ID),
         "session_id": session_id,
         "trip_id": session["trip_id"],
         "trip_status": session["status"],

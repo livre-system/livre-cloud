@@ -1,4 +1,4 @@
-"""Misma voz y motor de voz que la demo de Estudio HASH (que suena bien) para Livi.
+"""Deja a Livi con su voz y motor de siempre en los agentes de voz de la suite.
 
 Aplica a los agentes de voz de la suite (conductor, pasajeros y centro de control) el
 modelo eleven_flash_v2_5 y la voz de la demo. Deja en el log la configuración de antes
@@ -8,9 +8,10 @@ import os
 
 import httpx
 
-DEMO_VOICE = os.getenv("LIVI_VOICE_ID", "mPteaOsPT4FrQ0lJIVEm").strip()
-BACKUP_VOICE = "laldjpULk2bQUHATxZoS"
-DEMO_TTS = {"model_id": "eleven_flash_v2_5", "speed": 1.0}
+# La voz de siempre de Livi (la que eligió el dueño).
+DEMO_VOICE = os.getenv("LIVI_VOICE_ID", "4wDRKlxcHNOFO5kBvE81").strip()
+BACKUP_VOICE = "4wDRKlxcHNOFO5kBvE81"
+DEMO_TTS = {"model_id": "eleven_v4_turbo", "speed": 1.0}
 
 
 def _agents() -> dict[str, str]:

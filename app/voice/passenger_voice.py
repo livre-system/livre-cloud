@@ -197,8 +197,10 @@ def passenger_voice_session(request: Request, name: str | None = None, user: dic
     if response.status_code != 200:
         log.error("[PASSENGER VOICE] ElevenLabs respondió %s", response.status_code)
         raise HTTPException(status_code=502, detail="No pudimos conectar con Livi, probá de nuevo")
+    from app.voice.conversation_token import conversation_token
     return {
         "signed_url": response.json().get("signed_url"),
+        "conversation_token": conversation_token(agent_id),
         "dynamic_variables": {
             "passenger_name": (str((user or {}).get("name") or "").strip() or (name or "").strip()[:40].split(" ")[0] or "Pasajero"),
             # La app los reemplaza con el viaje real; estos valores evitan que falten.

@@ -52,7 +52,10 @@ async def dashboard_voice_token(user: dict = Depends(require_auth)):
     payload = response.json()
     if not payload.get("signed_url"):
         raise HTTPException(status_code=502, detail="ElevenLabs no devolvió una sesión válida")
-    return {"signed_url": payload["signed_url"]}
+    from app.voice.conversation_token import conversation_token
+    import asyncio as _asyncio
+    token = await _asyncio.to_thread(conversation_token, agent_id)
+    return {"signed_url": payload["signed_url"], "conversation_token": token}
 
 
 class LiviActionPreview(BaseModel):
