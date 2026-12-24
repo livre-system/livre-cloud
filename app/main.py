@@ -78,6 +78,11 @@ async def lifespan(app: FastAPI):
         from app.voice.driver_client_tools import register_driver_client_tools
         register_driver_client_tools()
     except Exception as exc:  # noqa: BLE001
+        print(f">>> [DRIVER TOOLS] import/err: {type(exc).__name__}", flush=True)
+    try:
+        from app.voice.voice_profile import apply_demo_voice
+        apply_demo_voice()
+    except Exception as exc:  # noqa: BLE001
         print(f">>> [DRIVER PROMPT] import/err: {type(exc).__name__}", flush=True)
     try:
         from app.voice.whatsapp_prompt_patch import patch_whatsapp_prompt
