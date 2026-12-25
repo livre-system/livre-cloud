@@ -89,13 +89,13 @@ async def lifespan(app: FastAPI):
     except Exception as exc:  # noqa: BLE001
         print(f">>> [DRIVER PROMPT] import/err: {type(exc).__name__}", flush=True)
     try:
-        from app.voice.whatsapp_prompt_patch import patch_whatsapp_prompt
-        patch_whatsapp_prompt()
+        from app.voice.whatsapp_prompt import apply_whatsapp_prompt
+        apply_whatsapp_prompt()
     except Exception as exc:  # noqa: BLE001
         print(f">>> [WA PROMPT] import/err: {type(exc).__name__}", flush=True)
     try:
-        from app.voice.agent_rules_patch import patch_passenger_and_whatsapp_agents
-        patch_passenger_and_whatsapp_agents()
+        from app.voice.agent_rules_patch import patch_passenger_agent
+        patch_passenger_agent()
     except Exception as exc:  # noqa: BLE001
         print(f">>> [AGENT RULES] import/err: {type(exc).__name__}", flush=True)
     outbox_task = None
