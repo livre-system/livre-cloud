@@ -36,6 +36,7 @@ def _tool_payload(base_url: str, secret: str) -> dict:
                 "request_body_schema": {
                     "type": "object",
                     "properties": {
+                        "conversation_id": {"type": "string", "dynamic_variable": "system__conversation_id"},
                         "message": {
                             "type": "string",
                             "description": "Texto exacto del mensaje que el pasajero quiere enviarle al chofer.",
@@ -45,7 +46,7 @@ def _tool_payload(base_url: str, secret: str) -> dict:
                             "description": "Número de WhatsApp del pasajero, solo dígitos (variable system__caller_id del prompt).",
                         },
                     },
-                    "required": ["message", "whatsapp_phone"],
+                    "required": ["message", "conversation_id"],
                 },
             },
         }

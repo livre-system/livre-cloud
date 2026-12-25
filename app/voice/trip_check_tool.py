@@ -31,12 +31,13 @@ def _check_payload(base_url: str, secret: str) -> dict:
                 "request_body_schema": {
                     "type": "object",
                     "properties": {
+                        "conversation_id": {"type": "string", "dynamic_variable": "system__conversation_id"},
                         "whatsapp_phone": {
                             "type": "string",
                             "description": "Número de WhatsApp del pasajero, solo dígitos (variable system__caller_id).",
                         }
                     },
-                    "required": ["whatsapp_phone"],
+                    "required": ["conversation_id"],
                 },
             },
         }

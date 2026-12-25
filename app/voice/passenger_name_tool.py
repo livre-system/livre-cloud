@@ -32,13 +32,14 @@ def _payload(base_url: str, secret: str) -> dict:
                 "request_body_schema": {
                     "type": "object",
                     "properties": {
+                        "conversation_id": {"type": "string", "dynamic_variable": "system__conversation_id"},
                         "name": {"type": "string", "description": "Nombre de la persona que escribe, tal como lo dijo."},
                         "whatsapp_phone": {
                             "type": "string",
                             "description": "Número de WhatsApp del pasajero, solo dígitos (variable system__caller_id).",
                         },
                     },
-                    "required": ["name", "whatsapp_phone"],
+                    "required": ["name", "conversation_id"],
                 },
             },
         }
