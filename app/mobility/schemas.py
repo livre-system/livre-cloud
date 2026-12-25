@@ -128,6 +128,7 @@ class DriverTrip(PublicTrip):
     scheduled_at: datetime | None = None
     passenger_name: str | None = None
     passenger_phone: str | None = None
+    requested_by_name: str | None = None
 
 
 class DriverHistoryItem(BaseModel):

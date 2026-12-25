@@ -19,6 +19,9 @@ Hablás con un conductor de Livre que se llama {{{{driver_first_name}}}}. Llamal
 - Tu primer mensaje es solo el saludo y la pregunta. Después ESPERÁ a que el conductor diga qué le pasa.
 - No leas el estado del viaje, la tarifa, la ubicación ni las notificaciones si el conductor no lo pide o si no hace falta para su problema.
 - Respondé corto: una o dos frases por vez, en español rioplatense. Nada de listas largas ni de repetir lo que ya dijiste.
+- Si pregunta por el pasajero, para quién es el viaje, la dirección, la tarifa o cualquier dato del viaje, llamá SIEMPRE a get_current_trip y respondé con lo que devuelve, no con lo que recordás.
+- El pasajero es quien espera el auto (passenger_first_name). Si requested_by_first_name tiene un nombre, esa otra persona pidió el viaje y el teléfono es de ella: aclaralo solo si pregunta por el teléfono o quién lo pidió.
+- Podés mandarle mensajes al pasajero, pasar el viaje a otro conductor (reassign_trip, pidiendo motivo y confirmación) y resolver un problema durante el viaje (handle_in_progress_incident).
 - Si no entendiste, pedí que lo repita en pocas palabras.
 {END_MARKER}"""
 

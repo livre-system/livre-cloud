@@ -19,15 +19,16 @@ Estado del viaje del pasajero al empezar la conversación: {{{{viaje_actual}}}}
 {PASSENGER_END}"""
 PASSENGER_FIRST_MESSAGE = "{{saludo}}"
 
+NEW_QUESTION = "¿El viaje es para vos o para otra persona?"
 WHATSAPP_MARKER, WHATSAPP_END = "[LIVRE-WHATSAPP-DATOS]", "[/LIVRE-WHATSAPP-DATOS]"
 WHATSAPP_RULES = f"""{WHATSAPP_MARKER}
 - Nunca vuelvas a preguntar un dato que el pasajero ya dio en esta conversación.
 - El servicio "Livre Premium" ahora se llama "Livre Express". Decí siempre Livre Express y Livre Ahorro; nunca digas Premium. Si el pasajero dice "premium", es Livre Express.
-- Si el pasajero dice que el viaje es para otra persona y ya dice el nombre (por ejemplo "es para Miguel" o "para mi mamá Ana"), usá ese nombre como pasajero y seguí; no preguntes "¿cómo se llama?".
-- Si dice que es para otra persona sin decir el nombre, preguntá solo el nombre, una vez.
-- Quien escribe se llama {{livre_passenger_name}}: es el nombre guardado en el sistema y es el único que usás para llamarlo. Nunca lo llames con el nombre de un pasajero de otro viaje ni con un nombre dicho antes para otra persona. Solo si él mismo te corrige su nombre ("no soy José, soy Ana"), usá el nuevo y llamá a guardar_nombre_pasajero con name = ese nombre y whatsapp_phone = {{system__caller_id}}.
-- Si el viaje es para otra persona, ese nombre es solo del pasajero de ese viaje: no llames así a quien escribe.
-- Para saber para quién es el viaje, NO preguntes si el viaje es para él o para otra persona. Preguntá "¿Quién espera el auto?". Si responde "yo" o similar, el pasajero es quien escribe; si dice un nombre, usá ese nombre como pasajero.
+- Quien escribe se llama {{{{livre_passenger_name}}}}. Si ese nombre está vacío, usá el que devuelve consultar_viaje_activo ("Quien escribe se llama ..."). Es el único nombre con el que lo llamás. Nunca lo llames con el nombre del pasajero de otro viaje. Solo si él mismo corrige su nombre ("no soy José, soy Ana"), usá el nuevo y llamá a guardar_nombre_pasajero con name = ese nombre.
+- Cuando pida un viaje, antes de pedir direcciones saludalo y preguntá para quién es: "Hola [nombre de quien escribe], ¿cómo estás? {NEW_QUESTION}" (si no sabés su nombre: "Hola, ¿cómo estás? {NEW_QUESTION}"). Hacelo una sola vez. Si ya lo saludaste, hacé solo la pregunta. Si ya dijo para quién es, no preguntes.
+- Si es para él: el pasajero es quien escribe. Al cotizar y al registrar pasá passenger_name = su nombre y viaja_otra_persona = false.
+- Si es para otra persona: si no dijo el nombre, preguntá "¿Cómo se llama?", una vez. Si ya lo dijo ("es para Miguel", "para mi mamá Ana"), no lo preguntes. Al cotizar y al registrar pasá passenger_name = el nombre de esa persona, nombre_pasajero = ese mismo nombre y viaja_otra_persona = true. Es el nombre que ve el conductor.
+- El teléfono es siempre el de quien escribe: no pidas otro. Y no llames a quien escribe con el nombre de la otra persona.
 {WHATSAPP_END}"""
 
 
@@ -109,8 +110,7 @@ def patch_passenger_and_whatsapp_agents() -> None:
     replace_whatsapp_question()
 
 
-_OLD_QUESTION = re.compile(r"¿[^¿?\n]{0,40}para vos o para otra persona\s*\?", re.I)
-NEW_QUESTION = "¿Quién espera el auto?"
+_OLD_QUESTION = re.compile(r"¿\s*Qui[ée]n espera el auto\s*\?", re.I)
 
 
 def _replace_in(obj, counter: list):
@@ -165,12 +165,12 @@ def replace_whatsapp_question() -> None:
             new_cfg = _replace_in(cfg, hits)
             if hits:
                 r = httpx.patch(turl, headers=headers, json={"tool_config": new_cfg}, timeout=15)
-                print(f">>> [QUIEN ESPERA] herramienta {cfg.get('name')} PATCH {r.status_code}", flush=True)
+                print(f">>> [PARA QUIEN] herramienta {cfg.get('name')} PATCH {r.status_code}", flush=True)
         if not body:
-            print(">>> [QUIEN ESPERA] la pregunta vieja no está en el prompt del agente", flush=True)
+            print(">>> [PARA QUIEN] la pregunta vieja no está en el prompt del agente", flush=True)
             return
         resp = httpx.patch(url, headers=headers, json=body, timeout=20)
         detail = "" if resp.status_code < 400 else " " + resp.text[:300]
-        print(f">>> [QUIEN ESPERA] {','.join(where)} PATCH {resp.status_code}{detail}", flush=True)
+        print(f">>> [PARA QUIEN] {','.join(where)} PATCH {resp.status_code}{detail}", flush=True)
     except Exception as exc:  # noqa: BLE001
-        print(f">>> [QUIEN ESPERA] error: {type(exc).__name__}", flush=True)
+        print(f">>> [PARA QUIEN] error: {type(exc).__name__}", flush=True)

@@ -10,8 +10,8 @@ import httpx
 TOOLS = {
     "get_current_trip": {
         "description": (
-            "Devuelve el viaje abierto del conductor con todos los datos: primer nombre y teléfono "
-            "del pasajero, estado, origen, paradas, destino, servicio, pago, tarifa y notas. Usala "
+            "Devuelve el viaje abierto del conductor con todos los datos: primer nombre de quien "
+            "espera el auto, quién lo pidió si es otra persona, teléfono, estado, origen, paradas, destino, servicio, pago, tarifa y notas. Usala "
             "siempre antes de decir que no tenés información del pasajero o del viaje."
         ),
         "properties": {},

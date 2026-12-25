@@ -774,3 +774,10 @@ Cuando el dueño pregunte "¿cuándo hicimos un backup?", la respuesta está ac�
   - `tests/test_whatsapp_resolver.py` falla si alguna herramienta deja de usar ese lugar único. No borrar ni saltear.
 - **Regla:** toda herramienta nueva de WhatsApp usa `resolve_passenger(body, request.headers)` y se agrega a ese test.
 - **Regla:** las herramientas nuevas del agente de WhatsApp no deben pedir variables `livre_*`. Para el número de quien escribe usar `system__caller_id`.
+
+## Nombre de quien espera el auto (2026-12-25)
+
+- `livi_trips.passenger_name` es quien espera el auto y es lo que ven la tarjeta y Livi del chofer. El contacto dueño del teléfono (`livre_crm_passengers`) es otra cosa: solo se usa si el viaje no tiene nombre, y llega al chofer aparte como `requested_by_name` ("lo pidió Sergio").
+- Livi de WhatsApp pregunta "¿El viaje es para vos o para otra persona?" y manda `viaja_otra_persona` y `nombre_pasajero`. El nombre de otra persona nunca se guarda como nombre del contacto.
+- Reasignar e incidente usan el viaje activo del momento, aunque Livi se haya abierto antes de aceptarlo.
+- Lo cuida `tests/test_waiting_passenger_name.py`.

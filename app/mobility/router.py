@@ -811,10 +811,15 @@ def _driver_trip_or_404(cur, trip_id: int, user: dict, include_terminal: bool = 
                t.fare AS fare,
                t.original_fare, t.discount_percentage, t.discount_amount,
                t.final_fare, t.fare_source, t.whatsapp_user,
+               -- El nombre del viaje manda: es quien espera el auto. El contacto dueño del
+               -- teléfono (contact_name) puede ser otra persona que pidió el viaje.
                COALESCE(
+                   CASE WHEN LOWER(TRIM(COALESCE(t.passenger_name, ''))) NOT IN ('', 'pasajero', 'pasajero web', 'pasajero de prueba')
+                        THEN TRIM(t.passenger_name) END,
                    NULLIF(TRIM(CONCAT_WS(' ', NULLIF(passenger.first_name, ''), NULLIF(passenger.last_name, '-'))), ''),
-                   NULLIF(t.passenger_name, ''), t.whatsapp_user
+                   t.whatsapp_user
                ) AS passenger_name,
+               NULLIF(TRIM(passenger.first_name), '') AS contact_name,
                COALESCE(
                    CASE WHEN length(regexp_replace(COALESCE(t.whatsapp_phone, ''), '[^0-9]', '', 'g')) >= 8 THEN t.whatsapp_phone END,
                    NULLIF(TRIM(passenger.phone), ''), t.whatsapp_phone
@@ -847,6 +852,15 @@ def _driver_fare(trip) -> float | None:
     if gross is None:
         gross = trip.get("final_fare")
     return float(gross) if gross is not None else None
+
+
+def _requested_by(trip) -> str | None:
+    """Primer nombre de quien pidió el viaje, solo si es otra persona que quien espera."""
+    contact = str(trip.get("contact_name") or "").split()
+    passenger = str(trip.get("passenger_name") or "").split()
+    if not contact or not passenger or contact[0].casefold() == passenger[0].casefold():
+        return None
+    return contact[0]
 
 
 def _driver_trip(trip) -> DriverTrip:
@@ -892,6 +906,7 @@ def _driver_trip(trip) -> DriverTrip:
         scheduled_at=trip.get("scheduled_at"),
         passenger_name=trip.get("passenger_name"),
         passenger_phone=trip.get("whatsapp_phone"),
+        requested_by_name=_requested_by(trip),
     )
 
 
@@ -1159,10 +1174,15 @@ def driver_trips(cur=Depends(get_cursor_dep), user: dict = Depends(require_drive
                t.fare AS fare,
                t.original_fare, t.discount_percentage, t.discount_amount,
                t.final_fare, t.fare_source, t.whatsapp_user, t.route_distance_km,
+               -- El nombre del viaje manda: es quien espera el auto. El contacto dueño del
+               -- teléfono (contact_name) puede ser otra persona que pidió el viaje.
                COALESCE(
+                   CASE WHEN LOWER(TRIM(COALESCE(t.passenger_name, ''))) NOT IN ('', 'pasajero', 'pasajero web', 'pasajero de prueba')
+                        THEN TRIM(t.passenger_name) END,
                    NULLIF(TRIM(CONCAT_WS(' ', NULLIF(passenger.first_name, ''), NULLIF(passenger.last_name, '-'))), ''),
-                   NULLIF(t.passenger_name, ''), t.whatsapp_user
+                   t.whatsapp_user
                ) AS passenger_name,
+               NULLIF(TRIM(passenger.first_name), '') AS contact_name,
                COALESCE(
                    CASE WHEN length(regexp_replace(COALESCE(t.whatsapp_phone, ''), '[^0-9]', '', 'g')) >= 8 THEN t.whatsapp_phone END,
                    NULLIF(TRIM(passenger.phone), ''), t.whatsapp_phone
@@ -1669,12 +1689,31 @@ def save_handie_voice_event(
     return {"saved": True, "duplicate": message is None, "message_id": message["id"] if message else None}
 
 
+def _handie_trip(cur, session_id: str, driver_id) -> dict | None:
+    """Viaje activo del chofer para esta sesión de Livi.
+
+    Se busca el viaje de ahora y no el que había al abrir Livi: el chofer puede dejarla
+    abierta (manos libres) y aceptar otro viaje después.
+    """
+    cur.execute(
+        """SELECT t.id AS trip_id, t.status, t.scheduled_at
+           FROM livre_handie_sessions s
+           JOIN livi_trips t ON t.assigned_driver_user_id = s.driver_user_id
+           WHERE s.id = %s AND s.driver_user_id = %s AND s.status = 'open'
+             AND t.status IN ('assigned', 'arriving', 'in_progress')
+           ORDER BY (t.status IN ('arriving', 'in_progress')) DESC, (t.id = s.trip_id) DESC NULLS LAST,
+                    (t.scheduled_at IS NULL) DESC, t.updated_at DESC NULLS LAST
+           LIMIT 1""",
+        (session_id, driver_id),
+    )
+    return cur.fetchone()
+
+
 @router.post("/driver/handie/{session_id}/incident")
 def handie_incident(session_id: str, payload: HandieIncidentRequest, cur=Depends(get_cursor_dep), user: dict = Depends(require_driver)):
     if not payload.confirmed:
         raise HTTPException(status_code=422, detail="El incidente requiere confirmación explícita")
-    cur.execute("""SELECT s.trip_id, t.status FROM livre_handie_sessions s JOIN livi_trips t ON t.id=s.trip_id WHERE s.id=%s AND s.driver_user_id=%s AND s.status='open'""", (session_id, user["id"]))
-    session = cur.fetchone()
+    session = _handie_trip(cur, session_id, user["id"])
     if not session or session["trip_id"] is None:
         raise HTTPException(status_code=409, detail="No hay viaje asociado a esta sesión")
     if session["status"] != "in_progress":
@@ -1697,14 +1736,7 @@ def handie_reassign_trip(
     """Releases only the current driver's still-pending assignment."""
     if not payload.confirmed:
         raise HTTPException(status_code=422, detail="La reasignación requiere confirmación explícita")
-    cur.execute(
-        """SELECT s.trip_id, t.status, t.scheduled_at
-           FROM livre_handie_sessions s
-           JOIN livi_trips t ON t.id = s.trip_id
-           WHERE s.id = %s AND s.driver_user_id = %s AND s.status = 'open'""",
-        (session_id, user["id"]),
-    )
-    session = cur.fetchone()
+    session = _handie_trip(cur, session_id, user["id"])
     if not session or session["trip_id"] is None:
         raise HTTPException(status_code=409, detail="El handie no tiene un viaje activo")
     if session["status"] not in {"assigned", "arriving", "in_progress"}:
