@@ -781,3 +781,5 @@ Cuando el dueño pregunte "¿cuándo hicimos un backup?", la respuesta está ac�
 - Livi de WhatsApp pregunta "¿El viaje es para vos o para otra persona?" y manda `viaja_otra_persona` y `nombre_pasajero`. El nombre de otra persona nunca se guarda como nombre del contacto.
 - Reasignar e incidente usan el viaje activo del momento, aunque Livi se haya abierto antes de aceptarlo.
 - Lo cuida `tests/test_waiting_passenger_name.py`.
+
+- **El nombre se pregunta una sola vez.** El prompt base del agente tenía reglas viejas que obligaban a preguntar "¿Cómo se llama la persona que viaja?" aunque ya se hubiera dicho, y otra vez antes de cotizar. `_fix_who_rules` (`app/voice/agent_rules_patch.py`) las reemplaza al iniciar. Antes de sumar una regla al bloque nuevo, revisar que el prompt base no diga lo contrario.

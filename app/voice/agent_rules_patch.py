@@ -27,9 +27,45 @@ WHATSAPP_RULES = f"""{WHATSAPP_MARKER}
 - Quien escribe se llama {{{{livre_passenger_name}}}}. Si ese nombre está vacío, usá el que devuelve consultar_viaje_activo ("Quien escribe se llama ..."). Es el único nombre con el que lo llamás. Nunca lo llames con el nombre del pasajero de otro viaje. Solo si él mismo corrige su nombre ("no soy José, soy Ana"), usá el nuevo y llamá a guardar_nombre_pasajero con name = ese nombre.
 - Cuando pida un viaje, antes de pedir direcciones saludalo y preguntá para quién es: "Hola [nombre de quien escribe], ¿cómo estás? {NEW_QUESTION}" (si no sabés su nombre: "Hola, ¿cómo estás? {NEW_QUESTION}"). Hacelo una sola vez. Si ya lo saludaste, hacé solo la pregunta. Si ya dijo para quién es, no preguntes.
 - Si es para él: el pasajero es quien escribe. Al cotizar y al registrar pasá passenger_name = su nombre y viaja_otra_persona = false.
-- Si es para otra persona: si no dijo el nombre, preguntá "¿Cómo se llama?", una vez. Si ya lo dijo ("es para Miguel", "para mi mamá Ana"), no lo preguntes. Al cotizar y al registrar pasá passenger_name = el nombre de esa persona, nombre_pasajero = ese mismo nombre y viaja_otra_persona = true. Es el nombre que ve el conductor.
+- Si es para otra persona y ya dijo el nombre ("para roberto", "para mi mamá Ana"), seguí directo con la dirección de salida. Solo si no dijo ninguno, preguntá "¿A nombre de quién va el viaje?", una vez. Al cotizar y al registrar pasá passenger_name = el nombre de esa persona, nombre_pasajero = ese mismo nombre y viaja_otra_persona = true. Es el nombre que ve el conductor.
 - El teléfono es siempre el de quien escribe: no pidas otro. Y no llames a quien escribe con el nombre de la otra persona.
 {WHATSAPP_END}"""
+
+
+WHO_SECTION = f"""PREGUNTA SOBRE QUIÉN VIAJA:
+Hacé una sola vez la pregunta: "{NEW_QUESTION}"
+- Si es para quien escribe: seguí con el origen. viaja_otra_persona = false.
+- Si la respuesta trae un nombre, con mayúscula o minúscula ("para roberto", "Roberto", "es para mi mamá Ana"): ya tenés el nombre de quien viaja. Tu mensaje completo es solo: "¿Desde dónde sale Roberto? Escribí la dirección completa en un mensaje 📍" (con el nombre que dijo).
+- Si la respuesta no trae ningún nombre ("para otra persona", "para mi mamá"): tu mensaje completo es solo: "¿A nombre de quién va el viaje?"
+- No pidas teléfono: es siempre el de quien escribe.
+- Para otra persona, en cotizar_viaje y registrar_viaje enviá passenger_name y nombre_pasajero con el nombre de quien viaja, y viaja_otra_persona = true.
+"""
+NAME_SECTION = """IDENTIFICACIÓN DEL PASAJERO
+Con origen y destino confirmados, passenger_name ya está resuelto en estos casos y llamás a cotizar_viaje en ese mismo turno, sin preguntar nada:
+- El viaje es para otra persona y su nombre ya apareció en la conversación: passenger_name = ese nombre ("roberto" alcanza, no hace falta más).
+- El viaje es para quien escribe y livre_passenger_name tiene valor: passenger_name = ese nombre.
+Solo si el viaje es para quien escribe, livre_passenger_name está vacío y nunca dijo su nombre, preguntá:
+“¿Me indicás tu nombre para registrar el viaje?”
+En ese único caso esperá la respuesta antes de cotizar.
+"""
+# Renglones viejos del prompt que contradicen la regla: (texto viejo, texto nuevo).
+_OLD_LINES = (
+    ("- Si la persona reserva para otra persona, pedí solamente el nombre de esa persona, de la misma forma.",
+     "- Si reserva para otra persona y ya dijo su nombre, no lo pidas de nuevo; si no lo dijo, pedí solamente el nombre."),
+    ("- Si livre_passenger_name contiene un nombre, usalo como passenger_name y no vuelvas a pedir nombre ni apellido.",
+     "- Si el viaje es para quien escribe y livre_passenger_name contiene un nombre, usalo como passenger_name. Si es para otra persona, passenger_name es el nombre de esa persona."),
+    ("- Pedí únicamente el NOMBRE del pasajero (", "- Si hace falta pedirlo, pedí únicamente el NOMBRE del pasajero ("),
+    ("usar passenger_name existente", "usar el nombre de quien viaja"),
+)
+
+
+def _fix_who_rules(text: str) -> str:
+    """Deja una sola regla sobre quién viaja: las viejas volvían a preguntar un nombre ya dicho."""
+    text = re.sub(r"PREGUNTA SOBRE QUIÉN VIAJA:\n.*?(?=^DIRECCIONES$)", lambda _: WHO_SECTION, text, count=1, flags=re.S | re.M)
+    text = re.sub(r"IDENTIFICACIÓN DEL PASAJERO\n.*?(?=^REGLA OBLIGATORIA PARA EL NOMBRE)", lambda _: NAME_SECTION, text, count=1, flags=re.S | re.M)
+    for old, new in _OLD_LINES:
+        text = text.replace(old, new)
+    return text
 
 
 def _with_block(text: str, marker: str, end: str, block: str) -> str:
@@ -41,7 +77,7 @@ def _with_block(text: str, marker: str, end: str, block: str) -> str:
     return block + "\n\n" + text
 
 
-def _patch(label: str, agent: str, marker: str, end: str, block: str, first_message: str | None = None) -> None:
+def _patch(label: str, agent: str, marker: str, end: str, block: str, first_message: str | None = None, fix=None) -> None:
     key = os.getenv("ELEVENLABS_API_KEY")
     if not key or not agent:
         print(f">>> [{label}] omitido: falta configuración", flush=True)
@@ -56,6 +92,8 @@ def _patch(label: str, agent: str, marker: str, end: str, block: str, first_mess
         agent_cfg = current.json()["conversation_config"]["agent"]
         prompt = agent_cfg.get("prompt") or {}
         new_text = _with_block(prompt.get("prompt") or "", marker, end, block)
+        if fix:
+            new_text = fix(new_text)
         if new_text == prompt.get("prompt") and (first_message is None or agent_cfg.get("first_message") == first_message):
             print(f">>> [{label}] ya estaba aplicado", flush=True)
             return
@@ -106,7 +144,7 @@ def patch_passenger_and_whatsapp_agents() -> None:
         _remove_block("PASSENGER PROMPT", passenger, PASSENGER_MARKER, PASSENGER_END, DRIVER_FIRST_MESSAGE)
     elif passenger and passenger != whatsapp:
         _patch("PASSENGER PROMPT", passenger, PASSENGER_MARKER, PASSENGER_END, PASSENGER_RULES, PASSENGER_FIRST_MESSAGE)
-    _patch("WHATSAPP PROMPT", whatsapp, WHATSAPP_MARKER, WHATSAPP_END, WHATSAPP_RULES)
+    _patch("WHATSAPP PROMPT", whatsapp, WHATSAPP_MARKER, WHATSAPP_END, WHATSAPP_RULES, fix=_fix_who_rules)
     replace_whatsapp_question()
 
 
