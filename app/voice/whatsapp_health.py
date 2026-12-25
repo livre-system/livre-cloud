@@ -84,6 +84,11 @@ def check_whatsapp_agent(httpx_client=httpx) -> None:
             convs = r.json().get("conversations", [])
             if convs:
                 cid = convs[0].get("conversation_id")
+                try:
+                    from app.voice.elevenlabs_trip import _identity_from_elevenlabs
+                    _identity_from_elevenlabs(cid)
+                except Exception as exc:  # noqa: BLE001
+                    print(f">>> [WA SALUD] identidad error {type(exc).__name__}", flush=True)
                 det = httpx_client.get(f"{API}/conversations/{cid}", headers=h, timeout=15)
                 if det.status_code < 400:
                     body = det.json()
