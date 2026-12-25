@@ -39,6 +39,25 @@ def check_whatsapp_agent(httpx_client=httpx) -> None:
     except Exception as exc:  # noqa: BLE001
         print(f">>> [WA SALUD] agente error {type(exc).__name__}", flush=True)
     try:
+        from urllib.parse import urlparse as _u
+        st = httpx_client.get(f"{API}/settings", headers=h, timeout=15)
+        if st.status_code < 400:
+            sj = st.json()
+            w = sj.get("conversation_initiation_client_data_webhook") or {}
+            print(f">>> [WA SALUD] workspace webhook_inicio={_u(w.get('url') or '').path or 'no'} claves={sorted(sj)}", flush=True)
+        else:
+            print(f">>> [WA SALUD] settings GET {st.status_code}", flush=True)
+        wl = httpx_client.get("https://api.elevenlabs.io/v1/workspace/webhooks", headers=h, params={"include_usages": "true"}, timeout=15)
+        if wl.status_code < 400:
+            for wk in wl.json().get("webhooks", []):
+                print(f">>> [WA SALUD] webhook nombre={wk.get('name')} ruta={_u(wk.get('webhook_url') or '').path} "
+                      f"desactivado={wk.get('is_disabled')} auto_desactivado={wk.get('is_auto_disabled')} "
+                      f"ultima_falla={wk.get('most_recent_failure_error_code')} {wk.get('most_recent_failure_timestamp')}", flush=True)
+        else:
+            print(f">>> [WA SALUD] webhooks GET {wl.status_code}", flush=True)
+    except Exception as exc:  # noqa: BLE001
+        print(f">>> [WA SALUD] settings error {type(exc).__name__}", flush=True)
+    try:
         r = httpx_client.get(f"{API}/whatsapp-accounts", headers=h, timeout=15)
         if r.status_code < 400:
             items = r.json()
