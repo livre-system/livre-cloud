@@ -55,6 +55,31 @@ def _ensure_conversation_id(cfg: dict) -> int:
     return 1
 
 
+WHO_PROPERTIES = {
+    "viaja_otra_persona": {"type": "boolean", "description": "true si el viaje es para otra persona; false si es para quien escribe."},
+    "nombre_pasajero": {"type": "string", "description": "Nombre de la persona que espera el auto, si no es quien escribe."},
+}
+
+
+def _ensure_who(cfg: dict) -> int:
+    """Cotizar y registrar informan siempre si el viaje es para quien escribe o para otra persona."""
+    if cfg.get("name") not in {"cotizar_viaje", "registrar_viaje"}:
+        return 0
+    body = (cfg.get("api_schema") or {}).get("request_body_schema")
+    if not isinstance(body, dict) or not isinstance(body.get("properties"), dict):
+        return 0
+    changed = 0
+    for name, spec in WHO_PROPERTIES.items():
+        if name not in body["properties"]:
+            body["properties"][name] = dict(spec)
+            changed += 1
+    required = list(body.get("required") or [])
+    if "viaja_otra_persona" not in required:
+        body["required"] = required + ["viaja_otra_persona"]
+        changed += 1
+    return changed
+
+
 def fix_whatsapp_tool_vars(httpx_client=httpx) -> None:
     key = os.getenv("ELEVENLABS_API_KEY", "").strip()
     agent = os.getenv("ELEVENLABS_AGENT_ID", "").strip()
@@ -72,7 +97,7 @@ def fix_whatsapp_tool_vars(httpx_client=httpx) -> None:
             if t.status_code >= 400:
                 continue
             cfg = t.json().get("tool_config") or {}
-            n = _swap(cfg) + _ensure_conversation_id(cfg)
+            n = _swap(cfg) + _ensure_conversation_id(cfg) + _ensure_who(cfg)
             props = ((cfg.get("api_schema") or {}).get("request_body_schema") or {}).get("properties") or {}
             print(f">>> [WA VARS] {cfg.get('name')}: conversacion={(props.get('conversation_id') or {}).get('dynamic_variable') or 'no'}", flush=True)
             if not n:

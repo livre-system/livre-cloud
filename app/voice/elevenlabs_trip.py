@@ -688,6 +688,36 @@ def resolve_passenger(body: dict, headers=None) -> tuple[str, str, str]:
     return user, phone, conversation_id
 
 
+_SELF_NAMES = {"", "yo", "mi", "mí", "para mi", "para mí", "pasajero", "cliente", "usuario"}
+
+
+def _field(body: dict, name: str):
+    for node in (body.get("parameters") or {}, body, body.get("data") or {}):
+        if node.get(name) not in (None, ""):
+            return node.get(name)
+    return None
+
+
+def _for_other_person(body: dict) -> bool | None:
+    """True/False si Livi informó para quién es el viaje; None si no lo informó."""
+    value = _field(body, "viaja_otra_persona")
+    if value is None:
+        return None
+    return str(value).strip().lower() in {"true", "1", "si", "sí", "yes"}
+
+
+def _waiting_name(body: dict, quoted: str = "") -> str:
+    """Nombre de quien espera el auto: el último que informó Livi y, si no, el de la cotización."""
+    candidates = [_field(body, "passenger_name"), quoted]
+    if _for_other_person(body) is not False:
+        candidates.insert(0, _field(body, "nombre_pasajero"))
+    for value in candidates:
+        value = " ".join(str(value or "").split())[:160]
+        if value.lower() not in _SELF_NAMES:
+            return value
+    return ""
+
+
 def _save_whatsapp_quote(
 
     *, conversation_id: str, whatsapp_user: str, whatsapp_phone: str = "",
@@ -1068,6 +1098,8 @@ def _saved_passenger_name(phone: str, whatsapp_user: str) -> str:
                    WHERE (RIGHT(regexp_replace(COALESCE(whatsapp_phone, ''), '[^0-9]', '', 'g'), 10) = ANY(%s)
                        OR RIGHT(regexp_replace(COALESCE(whatsapp_user, ''), '[^0-9]', '', 'g'), 10) = ANY(%s))
                      AND COALESCE(passenger_name, '') <> ''
+                     -- En WhatsApp el nombre del viaje puede ser de otra persona.
+                     AND COALESCE(source, '') <> 'whatsapp'
                    ORDER BY created_at DESC NULLS LAST LIMIT 1""",
                 (keys, keys),
             )
@@ -1254,12 +1286,9 @@ async def elevenlabs_quote(request: Request):
         quote.get("options", []),
         key=lambda option: {"1": 1, "2": 2}.get(str(option.get("transportTypeId")), 99),
     )[:2]]
-    passenger_name = str(
-        parameters.get("passenger_name")
-        or body.get("passenger_name")
-        or data.get("passenger_name")
-        or ""
-    ).strip()[:160]
+    passenger_name = _waiting_name(body)
+    if not passenger_name and _for_other_person(body) is not True:
+        passenger_name = _saved_passenger_name(whatsapp_phone, whatsapp_user)
     if not passenger_name:
         return {"result": "¿A nombre de quién registramos el viaje?"}
     option_text = _format_quote_message(options)
@@ -1274,8 +1303,10 @@ async def elevenlabs_quote(request: Request):
     )
     try:
         # Persistir el nombre al cotizar garantiza reconocimiento aunque la
-        # conversación termine antes de registrar el viaje.
-        _upsert_crm_passenger(passenger_name, whatsapp_phone, whatsapp_user)
+        # conversación termine antes de registrar el viaje. Solo si el viaje es para quien
+        # escribe: el nombre de otra persona no es el del contacto.
+        if _for_other_person(body) is False:
+            _upsert_crm_passenger(passenger_name, whatsapp_phone, whatsapp_user)
     except Exception as exc:
         log.error("[ELEVEN QUOTE] CRM passenger persistence failed: %s", exc, exc_info=True)
     return {
@@ -1610,12 +1641,9 @@ async def elevenlabs_trip(request: Request):
     # El snapshot recuperado es la fuente de verdad; puede aportar el quote_id
     # aunque ElevenLabs lo haya omitido o cambiado en la llamada de registro.
     quote_id = str(quote_snapshot.get("quote_id") or quote_id or "").strip() or None
-    passenger_name = str((quote_snapshot or {}).get("passenger_name") or "").strip()[:160]
-    if not passenger_name:
-        passenger_name = str(
-            parameters.get("passenger_name") or body.get("passenger_name") or data.get("passenger_name") or ""
-        ).strip()[:160]
-    if not passenger_name:
+    # Manda lo último que dijo el pasajero al confirmar, no lo que se cotizó antes.
+    passenger_name = _waiting_name(body, str((quote_snapshot or {}).get("passenger_name") or ""))
+    if not passenger_name and _for_other_person(body) is not True:
         passenger_name = _saved_passenger_name(whatsapp_phone, whatsapp_user)
     if not passenger_name:
         return {"result": "Necesito el nombre del pasajero para registrar el viaje. ¿A nombre de quién lo registramos?"}
@@ -1778,7 +1806,8 @@ async def elevenlabs_trip(request: Request):
     # reserva válida en un error ni hacer que ElevenLabs reinicie el flujo.
     store_route_distance(trip_id, origen, destino)
     try:
-        _upsert_crm_passenger(passenger_name, whatsapp_phone, whatsapp_user)
+        if _for_other_person(body) is False:
+            _upsert_crm_passenger(passenger_name, whatsapp_phone, whatsapp_user)
     except Exception as e:
         log.error("[ELEVEN TRIP] CRM passenger sync failed trip_id=%s: %s", trip_id, e, exc_info=True)
 
@@ -1978,14 +2007,22 @@ async def elevenlabs_passenger_trip_check(request: Request):
         return {"result": "No pude identificar el número del pasajero. Pedile que lo repita."}
     trip = _get_open_trip_for_passenger("", phone)
     log.info("[ELEVEN TRIP CHECK] phone_fp=%s open=%s", _diag_identity(phone), bool(trip))
+    contact = _saved_passenger_name(phone, phone)
+    who = f" Quien escribe se llama {contact}." if contact else ""
     if not trip:
-        return {"result": "No tiene ningún viaje activo. Puede pedir un viaje nuevo.", "has_open_trip": False}
+        return {
+            "result": f"No tiene ningún viaje activo. Puede pedir un viaje nuevo.{who}",
+            "has_open_trip": False, "contact_name": contact,
+        }
+    waiting = _first_name(trip.get("passenger_name"))
     return {
         "result": (
             f"Tiene un viaje activo: {trip.get('origen')} → {trip.get('destino')}. "
-            f"{_trip_status_message(trip)}"
+            f"{_trip_status_message(trip)}{who}"
+            + (f" El pasajero de ese viaje es {waiting}." if waiting else "")
         ),
         "has_open_trip": True,
+        "contact_name": contact,
         "trip_id": trip.get("id"),
         "status": trip.get("status"),
     }

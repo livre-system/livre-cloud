@@ -214,6 +214,7 @@ def test_driver_trip_serializes_commercial_fare_fields():
         "scheduled_at": None,
         "passenger_name": None,
         "passenger_phone": None,
+        "requested_by_name": None,
         "origin_latitude": None,
         "origin_longitude": None,
         "destination_latitude": None,
