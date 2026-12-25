@@ -48,7 +48,17 @@ def check_whatsapp_agent(httpx_client=httpx) -> None:
     try:
         r = httpx_client.get(f"{API}/conversations", headers=h, params={"agent_id": agent, "page_size": 8}, timeout=15)
         if r.status_code < 400:
-            for c in r.json().get("conversations", []):
+            convs = r.json().get("conversations", [])
+            if convs:
+                cid = convs[0].get("conversation_id")
+                det = httpx_client.get(f"{API}/conversations/{cid}", headers=h, timeout=15)
+                if det.status_code < 400:
+                    body = det.json()
+                    meta = body.get("metadata") or {}
+                    print(f">>> [WA SALUD] ultima: estado={body.get('status')} fin={meta.get('termination_reason')} "
+                          f"error={str(meta.get('error') or body.get('error') or '')[:300]} "
+                          f"aviso={str(meta.get('warnings') or '')[:300]} canal={(body.get('conversation_initiation_source') or meta.get('conversation_initiation_source') or '')}", flush=True)
+            for c in convs:
                 print(f">>> [WA SALUD] conv inicio={c.get('start_time_unix_secs')} estado={c.get('status')} "
                       f"ok={c.get('call_successful')} mensajes={c.get('message_count')} dur={c.get('call_duration_secs')}", flush=True)
         else:
