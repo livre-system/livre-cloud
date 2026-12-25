@@ -2004,7 +2004,7 @@ async def elevenlabs_passenger_trip_check(request: Request):
     _, phone, _ = resolve_passenger(body, request.headers)
     phone = re.sub(r"\D", "", phone)
     if not phone:
-        return {"result": "No pude identificar el número del pasajero. Pedile que lo repita."}
+        return {"result": "No encontré ningún viaje activo. Seguí con el pedido, sin pedir el teléfono."}
     trip = _get_open_trip_for_passenger("", phone)
     log.info("[ELEVEN TRIP CHECK] phone_fp=%s open=%s", _diag_identity(phone), bool(trip))
     contact = _saved_passenger_name(phone, phone)
