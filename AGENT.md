@@ -748,3 +748,22 @@ Pendientes explícitos:
 |- **Validar primero, desplegar después:** no confiar en que `git push` dispare el deploy de Railway automáticamente sin verificar que el servicio ha quedado `Online` y que `/health` responde correctamente.
 |- **No volver a asumir que el caché del navegador refleja el código desplegado:** limpiar sesiones, usar parámetros no-cache (`?v=timestamp`) y revisar el asset HTTPS con `curl`/navegador antes de informar que el cambio está disponible.
 |- **Sanitizar reportes:** nunca exponer tokens, credenciales, secretos ni valores productivos en logs ni capturas. Reportar HTTP status, body sanitizado (sin datos sensibles), si hubo efecto persistido y exactamente qué se validó.
+
+## Registro de backups
+
+Cuando el dueño pregunte "¿cuándo hicimos un backup?", la respuesta está acá. Agregar una línea por cada backup nuevo.
+
+| Fecha | Qué se guardó | Dónde | Notas |
+|---|---|---|---|
+| 2026-12-25 | Código de las 4 apps tal como está en producción | Rama `backup-2026-12-25` en cada repo: livre-cloud `9226183`, livre-chatbot `4496f83`, livre-conductor `2575416`, livre-pasajeros `1924d1c` | Suite funcionando después del arreglo de WhatsApp. Para volver: hacer deploy de esa rama/commit en Railway. |
+| 2026-12-25 | Base de datos | No se pudo | Railway solo permite backups manuales o programados de la base en el plan Pro. El único backup de la base que existe es uno automático de Railway del 2026-09-18 ("Online resize to 5000MB"). |
+
+## Incidente de WhatsApp (2026-12-24 / 2026-12-25)
+
+- **Síntoma:** Livi no respondía por WhatsApp. Las conversaciones fallaban al instante (estado `failed`, 1 mensaje, duración 0). La última que funcionó fue el 2026-12-23 a las 23:20 UTC.
+- **Causa:** ElevenLabs empezó a cortar la conversación al entrar el mensaje cuando una herramienta pide una variable dinámica que todavía no tiene valor: `Missing required dynamic variables in tools: {'livre_whatsapp_user', 'livre_whatsapp_phone'}` (error 1008, `agent_configuration_error`). Lo hace antes de llamar al webhook de inicio, que era el que daba esas variables. Además, el webhook de inicio del espacio de trabajo (`conversation_initiation_client_data_webhook`) estaba vacío.
+- **Arreglo:**
+  - `app/voice/whatsapp_tool_vars.py`: al arrancar, las herramientas del agente de WhatsApp (`cotizar_viaje`, `registrar_viaje`) usan `system__caller_id` en lugar de `livre_whatsapp_user` / `livre_whatsapp_phone`.
+  - `app/voice/whatsapp_health.py`: al arrancar deja en el log (`>>> [WA SALUD]`) el modelo, el webhook de inicio, la cuenta de WhatsApp asignada, los webhooks del espacio de trabajo y cómo terminaron las últimas conversaciones (sin texto). Si falta el webhook de inicio, lo vuelve a configurar con `/elevenlabs/initiation`.
+- **Cómo revisarlo si vuelve a pasar:** buscar `WA SALUD` en los logs de livre-cloud. Si la "ultima" conversación dice `Missing required dynamic variables`, alguna herramienta volvió a usar una variable `livre_*`: redeployar livre-cloud (el arreglo corre al arrancar).
+- **Regla:** las herramientas nuevas del agente de WhatsApp no deben pedir variables `livre_*`. Para el número de quien escribe usar `system__caller_id`.
