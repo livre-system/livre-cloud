@@ -536,7 +536,86 @@ def _save_conversation_identity(conversation_id: str, whatsapp_user: str, whatsa
         )
 
 
+_EL_IDENTITY_KEYS = (
+    "whatsapp_user_id", "whatsapp_user", "user_id", "external_number", "from_number",
+    "caller_id", "system__caller_id", "wa_id", "called_number", "system__called_number",
+    "phone_number", "from",
+)
+
+
+def _walk_identity_values(node, path="", out=None):
+    out = [] if out is None else out
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key in ("transcript", "analysis"):
+                continue
+            sub = f"{path}.{key}" if path else str(key)
+            if isinstance(value, (dict, list)):
+                _walk_identity_values(value, sub, out)
+            elif key in _EL_IDENTITY_KEYS and value not in (None, ""):
+                out.append((sub, str(value).strip()))
+    elif isinstance(node, list):
+        for item in node[:20]:
+            _walk_identity_values(item, path, out)
+    return out
+
+
+def _identity_from_elevenlabs(conversation_id: str) -> tuple[str, str]:
+    """Busca el WhatsApp del pasajero en el detalle de la conversación de ElevenLabs.
+
+    ElevenLabs ya no llama al webhook de inicio y `system__caller_id` trae el ID del
+    número de la empresa, así que el número del pasajero se toma del detalle.
+    """
+    api_key = os.getenv("ELEVENLABS_API_KEY", "")
+    if not api_key or not str(conversation_id or "").startswith("conv_"):
+        return "", ""
+    try:
+        r = httpx.get(
+            f"https://api.elevenlabs.io/v1/convai/conversations/{conversation_id}",
+            headers={"xi-api-key": api_key}, timeout=8.0,
+        )
+        if r.status_code >= 400:
+            log.warning("[ELEVEN IDENTITY] detalle status=%s", r.status_code)
+            return "", ""
+        found = _walk_identity_values(r.json())
+    except Exception as exc:  # noqa: BLE001
+        log.warning("[ELEVEN IDENTITY] detalle error=%s", type(exc).__name__)
+        return "", ""
+    business_id = os.getenv("ELEVENLABS_WHATSAPP_PHONE_NUMBER_ID", "").strip()
+    log.info("[ELEVEN IDENTITY] claves=%s", sorted({k for k, _ in found}))
+    user = phone = ""
+    used = ""
+    for key, value in found:
+        value = value.removeprefix("user:").strip()
+        if not value or value == business_id or "called" in key:
+            continue
+        digits = re.sub(r"\D", "", value)
+        normalized = _normalize_e164(value) or (_normalize_e164("+" + digits) if digits and len(digits) <= 15 and digits == value.lstrip("+") else "")
+        if normalized and not phone:
+            phone, used = normalized, key
+        if not user and ("whatsapp" in key or "external" in key or "from" in key or "caller" in key or "wa_id" in key):
+            user = value
+    if phone and not user:
+        user = phone.removeprefix("+")
+    log.info("[ELEVEN IDENTITY] conversation_id=%s usado=%s user_fp=%s phone_fp=%s",
+             conversation_id, used or "missing", _diag_identity(user), _diag_identity(phone))
+    return user, phone
+
+
 def _get_saved_identity(conversation_id: str) -> tuple[str, str]:
+    user, phone = _get_saved_identity_db(conversation_id)
+    if user or phone:
+        return user, phone
+    user, phone = _identity_from_elevenlabs(conversation_id)
+    if user or phone:
+        try:
+            _save_conversation_identity(conversation_id, user, phone or user)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("[ELEVEN IDENTITY] no se pudo guardar error=%s", type(exc).__name__)
+    return user, phone
+
+
+def _get_saved_identity_db(conversation_id: str) -> tuple[str, str]:
     if not conversation_id:
         return "", ""
     try:
