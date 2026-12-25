@@ -1854,6 +1854,12 @@ async def elevenlabs_trip(request: Request):
     }
 
 
+CANCELLED_WITH_NOTICE_IN_TRANSIT = (
+    "El viaje fue cancelado correctamente en Livre. AVISO EN CAMINO: un chofer lo había tomado "
+    "recién y el mensaje con el link puede llegarle tarde al pasajero."
+)
+
+
 @router.post("/cancel")
 async def elevenlabs_cancel(request: Request):
     """Cancela el último viaje activo registrado por Livre.
@@ -1921,7 +1927,8 @@ async def elevenlabs_cancel(request: Request):
                SET status='cancelled', conflict_reason=%s, updated_at=NOW()
              WHERE id=%s
                AND status IN %s
-             RETURNING id, status, assigned_driver_user_id""",
+             RETURNING id, status, assigned_driver_user_id,
+                       COALESCE(tracking_message_sent_at > NOW() - INTERVAL '10 minutes', FALSE) AS notice_in_transit""",
             (f"cancelled_by_passenger: {reason}", trip["id"], OPEN_TRIP_STATUSES),
         )
         cancelled = cur.fetchone()
@@ -1940,6 +1947,10 @@ async def elevenlabs_cancel(request: Request):
     log.info("[ELEVEN CANCEL] cancelled local trip_id=%s", trip["id"])
     if conversation_id:
         _delete_outbound_conversation(conversation_id)
+    # El aviso "tu viaje fue tomado" ya salió y WhatsApp puede entregarlo minutos después.
+    # No se puede frenar: Livi se lo anticipa al pasajero.
+    if cancelled.get("notice_in_transit"):
+        return {"result": CANCELLED_WITH_NOTICE_IN_TRANSIT}
     return {"result": "El viaje fue cancelado correctamente en Livre."}
 
 

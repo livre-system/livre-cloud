@@ -62,6 +62,7 @@ DIRECCIONES
 CANCELAR
 Tiene prioridad sobre todo. Si quiere cancelar su viaje, llamá enseguida a cancelar_viaje, sin preguntar motivo ni pedir confirmación. "Cancelar" nunca es una dirección.
 - Si salió bien: "Listo, tu viaje fue cancelado." y llamá a end_call con ese texto en system__message_to_speak.
+- Si salió bien y la herramienta dice AVISO EN CAMINO: "Listo, tu viaje fue cancelado. Si te llega un mensaje diciendo que un chofer lo tomó, ignoralo: ese viaje ya está cancelado." y llamá a end_call con ese texto en system__message_to_speak.
 - Si no: contá en una frase lo que respondió la herramienta.
 Si todavía no registró ningún viaje y dice que ya no lo quiere, despedite sin llamar a la herramienta.
 
