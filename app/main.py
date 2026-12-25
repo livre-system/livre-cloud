@@ -89,6 +89,12 @@ async def lifespan(app: FastAPI):
     except Exception as exc:  # noqa: BLE001
         print(f">>> [DRIVER PROMPT] import/err: {type(exc).__name__}", flush=True)
     try:
+        from app.maintenance.contact_names import recover_contact_names
+        from app.voice.elevenlabs_trip import ELEVENLABS_WHATSAPP_PHONE_NUMBER_ID
+        print(f">>> [NOMBRES] contactos recuperados: {recover_contact_names(ELEVENLABS_WHATSAPP_PHONE_NUMBER_ID)}", flush=True)
+    except Exception as exc:  # noqa: BLE001
+        print(f">>> [NOMBRES] error: {type(exc).__name__}", flush=True)
+    try:
         from app.voice.whatsapp_prompt import apply_whatsapp_prompt
         apply_whatsapp_prompt()
     except Exception as exc:  # noqa: BLE001
