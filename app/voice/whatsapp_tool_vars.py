@@ -1,0 +1,62 @@
+"""Las herramientas del agente de WhatsApp toman el número directo de WhatsApp.
+
+ElevenLabs ahora corta la conversación de entrada si una herramienta pide una variable
+que todavía no tiene valor ("Missing required dynamic variables in tools") y lo hace
+antes de llamar al webhook de inicio. Por eso las herramientas que usaban
+livre_whatsapp_user / livre_whatsapp_phone pasan a usar system__caller_id (el número
+de WhatsApp de quien escribe, que ElevenLabs siempre da). El servidor ya acepta ese valor.
+"""
+import os
+
+import httpx
+
+API = "https://api.elevenlabs.io/v1/convai"
+OLD_VARS = {"livre_whatsapp_user", "livre_whatsapp_phone"}
+NEW_VAR = "system__caller_id"
+
+
+def _swap(node) -> int:
+    changed = 0
+    if isinstance(node, dict):
+        for k, v in list(node.items()):
+            if k == "dynamic_variable" and v in OLD_VARS:
+                node[k] = NEW_VAR
+                changed += 1
+            elif isinstance(v, str) and any("{{" + o + "}}" in v for o in OLD_VARS):
+                for o in OLD_VARS:
+                    v = v.replace("{{" + o + "}}", "{{" + NEW_VAR + "}}")
+                node[k] = v
+                changed += 1
+            else:
+                changed += _swap(v)
+    elif isinstance(node, list):
+        for item in node:
+            changed += _swap(item)
+    return changed
+
+
+def fix_whatsapp_tool_vars(httpx_client=httpx) -> None:
+    key = os.getenv("ELEVENLABS_API_KEY", "").strip()
+    agent = os.getenv("ELEVENLABS_AGENT_ID", "").strip()
+    if not key or not agent or os.getenv("LIVI_FIX_WA_TOOL_VARS", "1") != "1":
+        return
+    h = {"xi-api-key": key, "Content-Type": "application/json"}
+    try:
+        a = httpx_client.get(f"{API}/agents/{agent}", headers=h, timeout=15)
+        if a.status_code >= 400:
+            print(f">>> [WA VARS] agente GET {a.status_code}", flush=True)
+            return
+        prompt = ((a.json().get("conversation_config") or {}).get("agent") or {}).get("prompt") or {}
+        for tid in prompt.get("tool_ids") or []:
+            t = httpx_client.get(f"{API}/tools/{tid}", headers=h, timeout=15)
+            if t.status_code >= 400:
+                continue
+            cfg = t.json().get("tool_config") or {}
+            n = _swap(cfg)
+            if not n:
+                continue
+            r = httpx_client.patch(f"{API}/tools/{tid}", headers=h, json={"tool_config": cfg}, timeout=15)
+            print(f">>> [WA VARS] {cfg.get('name')}: {n} cambios PATCH {r.status_code} {'' if r.status_code < 400 else r.text[:200]}", flush=True)
+        print(">>> [WA VARS] revisión terminada", flush=True)
+    except Exception as exc:  # noqa: BLE001
+        print(f">>> [WA VARS] error {type(exc).__name__}", flush=True)
