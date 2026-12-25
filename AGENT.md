@@ -783,3 +783,9 @@ Cuando el dueño pregunte "¿cuándo hicimos un backup?", la respuesta está ac�
 - Lo cuida `tests/test_waiting_passenger_name.py`.
 
 - **Guion único de WhatsApp.** `app/voice/whatsapp_prompt.txt` es TODO el prompt del agente; `whatsapp_prompt.py` lo deja igual en ElevenLabs en cada inicio (lo que se edite a mano en el panel de ElevenLabs se pierde). Orden pedido por el cliente: origen (calle y número, sin esquinas) → confirmar → destino → confirmar → "¿Quién espera el auto?" → precio → confirmar → registrar. No volver a sumar bloques ni parches al prompt: antes había tres textos que se contradecían y cada arreglo rompía otra cosa. Para cambiarlo: editar ese archivo y, antes de publicar, simular pedidos completos con los tests de ElevenLabs (`/v1/convai/agent-testing/create` tipo `simulation`, herramientas simuladas con `mocking_strategy: all`, y `run-tests` con `agent_config_override`). Texto anterior: `docs/whatsapp-prompt-anterior-2026-12-25.txt`.
+
+## Solo el primer nombre
+
+- Pasajeros y conductores se nombran **solo por el primer nombre** (Livi, WhatsApp, tarjetas, mapa, panel de viajes). El apellido se conserva en la base.
+- `app/core/names.py` es el único lugar que lo decide: `first_name()` (vacío si solo se conoce un apellido), `display_name()` (para pantallas) y `split_name()` (para guardar). Reconoce registros invertidos ("PEREZ EZEQUIEL"). No usar `split()[0]`. Si falta un nombre o apellido, agregarlo a las listas de ese archivo.
+- Si de un contacto de WhatsApp solo hay apellido, Livi saluda sin nombre; cuando la persona dice cómo se llama, se guarda como nombre y el apellido pasa a su campo.

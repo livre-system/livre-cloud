@@ -9,6 +9,7 @@ from decimal import Decimal, InvalidOperation
 
 import bcrypt
 from fastapi import APIRouter, Body, Depends, Query, HTTPException
+from app.core.names import display_name
 from app.core.database import get_cursor_dep
 from app.core.jwt import require_auth
 from app.core.operational_events import record_trip_event
@@ -645,7 +646,7 @@ def _local_trip_page(
             ORDER BY created_at DESC LIMIT %s OFFSET %s""",
         params + [size, (page - 1) * size],
     )
-    items = [dict(row) for row in cur.fetchall()]
+    items = [{**row, "driverFirstName": display_name(row.get("tracking_driver_name"))} for row in cur.fetchall()]
     return {
         "source": "livre", "items": items, "page": page, "size": size,
         "total": total, "totals": totals, "distribution": _trip_distribution(cur),
@@ -869,6 +870,7 @@ def _operational_snapshot(cur, viewer_user_id: str | None = None):
         items.append({
             "driverUserId": str(row["user_id"]),
             "driverName": driver_name,
+            "firstName": display_name(driver_name),
             "sessionActive": session_active,
             "gpsLostToday": bool(last_seen and last_seen >= _local_midnight_utc() and not session_active),
             "locationEligible": location_is_recent,
@@ -1526,7 +1528,7 @@ def _travel_history_page(
              LIMIT %s OFFSET %s""",
         params + [size, (page - 1) * size],
     )
-    items = [dict(row) for row in cur.fetchall()]
+    items = [{**row, "driverFirstName": display_name(row.get("tracking_driver_name"))} for row in cur.fetchall()]
     cur.execute(
         f"""SELECT COALESCE(SUM(gross_amount), 0) AS gross_amount,
                    COALESCE(SUM(commission_amount), 0) AS commission_amount,

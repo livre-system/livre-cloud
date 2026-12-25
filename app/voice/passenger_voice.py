@@ -14,6 +14,7 @@ import time
 import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 
+from app.core.names import first_name
 from app.core.jwt import optional_auth
 
 log = logging.getLogger(__name__)
@@ -202,7 +203,7 @@ def passenger_voice_session(request: Request, name: str | None = None, user: dic
         "signed_url": response.json().get("signed_url"),
         "conversation_token": conversation_token(agent_id),
         "dynamic_variables": {
-            "passenger_name": (str((user or {}).get("name") or "").strip() or (name or "").strip()[:40].split(" ")[0] or "Pasajero"),
+            "passenger_name": (first_name((user or {}).get("name")) or first_name((name or "")[:40]) or "Pasajero"),
             # La app los reemplaza con el viaje real; estos valores evitan que falten.
             "saludo": "Hola, soy Livi. ¿A dónde querés ir? Decime el origen y el destino.",
             "viaje_actual": "sin viaje abierto",

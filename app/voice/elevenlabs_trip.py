@@ -21,6 +21,7 @@ Idempotente: un conversation_id = un viaje. Si ElevenLabs reintenta, devuelve OK
 El registro y el seguimiento son propios de Livre; MAGIIS no participa.
 """
 
+from app.core.names import SURNAMES, display_name, first_name, split_name
 from app.mobility.address import short_address
 import hashlib
 import hmac
@@ -213,8 +214,7 @@ def _tracking_url(token: str | None) -> str | None:
 
 def _first_name(name: str | None) -> str:
     """Pasajeros y choferes se identifican solo por el primer nombre."""
-    parts = str(name or "").split()
-    return parts[0] if parts else ""
+    return display_name(name)
 
 
 def resolve_service_type_id(explicit_id: str | None, label: str, selected_fare, options: list[dict] | None) -> str | None:
@@ -745,18 +745,22 @@ def _upsert_crm_passenger(name: str, phone: str, whatsapp_user: str, overwrite: 
     effective_phone = phone.strip() or whatsapp_user.strip()
     if not effective_phone:
         raise ValueError("No se recibió la identidad real de WhatsApp")
-    parts = name.split(None, 1)
-    first_name = parts[0][:80]
-    last_name = (parts[1] if len(parts) > 1 else "-")[:120]
+    given, surname = split_name(name)
+    given, surname = given[:80], (surname or "-")[:120]
     with get_cursor() as cur:
         cur.execute(
             """UPDATE livre_crm_passengers
-               SET first_name=%s, last_name=%s, whatsapp_user=%s,
+               SET first_name=%s,
+                   -- El apellido que ya estaba no se pierde, aunque estuviera cargado como nombre.
+                   last_name=CASE WHEN %s <> '-' THEN %s
+                                  WHEN LOWER(TRIM(first_name)) = ANY(%s) THEN first_name
+                                  ELSE COALESCE(NULLIF(last_name, ''), '-') END,
+                   whatsapp_user=%s,
                    raw_payload=%s::jsonb, updated_at=NOW()
                WHERE (RIGHT(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) = RIGHT(regexp_replace(%s, '[^0-9]', '', 'g'), 10)
                    OR RIGHT(regexp_replace(COALESCE(whatsapp_user, ''), '[^0-9]', '', 'g'), 10) = RIGHT(regexp_replace(%s, '[^0-9]', '', 'g'), 10))
                  AND (%s OR COALESCE(TRIM(first_name), '') = '')""",
-            (first_name, last_name, whatsapp_user, json.dumps({"source": "whatsapp"}), effective_phone, whatsapp_user, overwrite),
+            (given, surname, surname, sorted(SURNAMES), whatsapp_user, json.dumps({"source": "whatsapp"}), effective_phone, whatsapp_user, overwrite),
         )
         if cur.rowcount == 0:
             cur.execute(
@@ -772,7 +776,7 @@ def _upsert_crm_passenger(name: str, phone: str, whatsapp_user: str, overwrite: 
                 """INSERT INTO livre_crm_passengers
                    (first_name, last_name, phone, whatsapp_user, raw_payload, updated_at)
                    VALUES (%s, %s, %s, %s, %s::jsonb, NOW())""",
-                (first_name, last_name, effective_phone, whatsapp_user, json.dumps({"source": "whatsapp"})),
+                (given, surname, effective_phone, whatsapp_user, json.dumps({"source": "whatsapp"})),
             )
 
 
@@ -1082,7 +1086,7 @@ def _saved_passenger_name(phone: str, whatsapp_user: str) -> str:
     try:
         with get_cursor() as cur:
             cur.execute(
-                """SELECT first_name
+                """SELECT TRIM(CONCAT_WS(' ', first_name, NULLIF(last_name, '-'))) AS first_name
                    FROM livre_crm_passengers
                    WHERE (RIGHT(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) = ANY(%s)
                        OR RIGHT(regexp_replace(COALESCE(whatsapp_user, ''), '[^0-9]', '', 'g'), 10) = ANY(%s))
@@ -1092,7 +1096,7 @@ def _saved_passenger_name(phone: str, whatsapp_user: str) -> str:
             )
             row = cur.fetchone()
             if row:
-                return _first_name(row.get("first_name"))
+                return first_name(row.get("first_name"))
             cur.execute(
                 """SELECT passenger_name FROM livi_trips
                    WHERE (RIGHT(regexp_replace(COALESCE(whatsapp_phone, ''), '[^0-9]', '', 'g'), 10) = ANY(%s)
@@ -1104,7 +1108,7 @@ def _saved_passenger_name(phone: str, whatsapp_user: str) -> str:
                 (keys, keys),
             )
             row = cur.fetchone()
-            return _first_name(row.get("passenger_name")) if row else ""
+            return first_name(row.get("passenger_name")) if row else ""
     except Exception:
         log.exception("[PASSENGER NAME] no se pudo recuperar nombre del pasajero")
         return ""
