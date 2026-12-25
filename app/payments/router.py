@@ -26,6 +26,7 @@ from app.voice.elevenlabs_trip import (
     _save_whatsapp_quote,
     _run_local_quote,
     _tracking_url,
+    resolve_passenger,
 )
 
 log = logging.getLogger(__name__)
@@ -336,6 +337,9 @@ def passenger_mp_link(payload: dict, request: Request):
 @whatsapp_router.post("/payment-link")
 def whatsapp_payment_link(payload: dict, request: Request):
     """Tool de WhatsApp: devuelve el link para pagar Livre Ahorro."""
+    _require_bot_auth(request)
+    whatsapp_user, _, conversation_id = resolve_passenger(payload, request.headers)
+    payload = {**payload, "whatsapp_user": whatsapp_user, "conversation_id": conversation_id}
     result = create_mercadopago_link(payload, request)
     return {
         # Link directo de Mercado Pago: no pasa por la cuenta ni la billetera de Livre.

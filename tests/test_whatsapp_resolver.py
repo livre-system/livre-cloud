@@ -11,6 +11,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.mobility import trip_stops_router
+from app.payments import router as payments
 from app.voice import driver_message_tool, elevenlabs_trip as trip, passenger_name_tool, trip_check_tool
 from app.voice.whatsapp_tool_vars import _ensure_conversation_id
 
@@ -83,6 +84,17 @@ def test_add_stop_uses_real_passenger(client, monkeypatch):
     cur = use_cursor(monkeypatch, trip_stops_router, None)
     client.post("/elevenlabs/passenger-add-stop", json=BODY)
     assert cur.calls[0][1] == (PASSENGER[-10:],)
+
+
+def test_payment_link_uses_real_passenger(client, monkeypatch):
+    seen = []
+    monkeypatch.setattr(payments, "_require_bot_auth", lambda r: None)
+    monkeypatch.setattr(payments, "create_mercadopago_link",
+                        lambda p, r: seen.append(p) or {"payment_url": "https://mp"})
+    client.app.include_router(payments.whatsapp_router)
+    path = next(r.path for r in payments.whatsapp_router.routes if r.path.endswith("/payment-link"))
+    assert client.post(path, json={**BODY, "quote_id": "q", "service_type_id": "2"}).status_code == 200
+    assert seen[0]["whatsapp_user"] == PASSENGER and seen[0]["conversation_id"] == CONV
 
 
 def test_unknown_passenger_is_never_guessed(client):
