@@ -82,6 +82,8 @@ async def lifespan(app: FastAPI):
     try:
         from app.voice.voice_profile import apply_demo_voice
         apply_demo_voice()
+        from app.voice.whatsapp_tool_vars import fix_whatsapp_tool_vars
+        fix_whatsapp_tool_vars()
         from app.voice.whatsapp_health import check_whatsapp_agent
         check_whatsapp_agent()
     except Exception as exc:  # noqa: BLE001
