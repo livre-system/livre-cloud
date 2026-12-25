@@ -258,6 +258,13 @@ def _normalize_e164(raw: str) -> str:
     return cleaned if _E164_RE.match(cleaned) else ""
 
 
+def _is_business_id(value: object) -> bool:
+    """El ID del número de la empresa: ElevenLabs lo manda como caller_id cuando el chat
+    sigue a un mensaje enviado por Livre. Nunca identifica a un pasajero."""
+    business = re.sub(r"\D", "", os.getenv("ELEVENLABS_WHATSAPP_PHONE_NUMBER_ID", ""))
+    return bool(business) and re.sub(r"\D", "", str(value or "")) == business
+
+
 def _whatsapp_phone(body: dict, parameters: dict | None = None, data: dict | None = None) -> str:
     """Extrae el teléfono real del pasajero desde el campo dedicado whatsapp_phone.
 
@@ -286,7 +293,7 @@ def _whatsapp_phone(body: dict, parameters: dict | None = None, data: dict | Non
         data.get("caller_id"),
     ]
     for raw in candidates:
-        if not raw:
+        if not raw or _is_business_id(raw):
             continue
         normalized = _normalize_e164(str(raw))
         if normalized:
@@ -604,7 +611,7 @@ def _identity_from_elevenlabs(conversation_id: str) -> tuple[str, str]:
 
 def _get_saved_identity(conversation_id: str) -> tuple[str, str]:
     user, phone = _get_saved_identity_db(conversation_id)
-    if user or phone:
+    if (user or phone) and not _is_business_id(user) and not _is_business_id(phone):
         return user, phone
     user, phone = _identity_from_elevenlabs(conversation_id)
     if user or phone:
@@ -639,37 +646,46 @@ def _get_saved_identity_db(conversation_id: str) -> tuple[str, str]:
         return "", ""
 
 
-def _recent_single_identity() -> tuple[str, str]:
-    """Fallback acotado para conversaciones nuevas del mismo número de WhatsApp."""
-    try:
-        with get_cursor() as cur:
-            cur.execute(
-                """SELECT DISTINCT whatsapp_user, whatsapp_phone FROM (
-                       SELECT whatsapp_user, whatsapp_phone FROM livi_whatsapp_quotes
-                       WHERE created_at > NOW() - INTERVAL '2 hours'
-                       UNION ALL
-                       SELECT whatsapp_user, whatsapp_phone FROM livi_trips
-                       WHERE created_at > NOW() - INTERVAL '2 hours'
-                   ) identities
-                   WHERE COALESCE(whatsapp_phone, '') <> ''
-                     AND whatsapp_phone <> 'web-test'
-                   LIMIT 3"""
-            )
-            rows = cur.fetchall()
-        if len(rows) == 1:
-            row = rows[0]
-            return str(row.get("whatsapp_user") or row.get("whatsapp_phone") or ""), str(row.get("whatsapp_phone") or row.get("whatsapp_user") or "")
-    except Exception as exc:
-        log.warning("[ELEVEN TRIP] fallback de identidad no disponible error=%s", type(exc).__name__)
-    return "", ""
+def _conversation_id_from(body: dict, headers=None) -> str:
+    """ID de la conversación de ElevenLabs, venga en el cuerpo o en el encabezado."""
+    parameters = body.get("parameters") or {}
+    data = body.get("data") or {}
+    candidates = [
+        node.get(key) for key in ("conversation_id", "system__conversation_id")
+        for node in (body, parameters, data)
+    ]
+    candidates.append((headers or {}).get("x-livre-conversation"))
+    for value in candidates:
+        value = str(value or "").strip()
+        if value and "{{" not in value:
+            return value
+    return ""
 
 
-def _identity_for_conversation(conversation_id: str, whatsapp_user: str, whatsapp_phone: str) -> tuple[str, str]:
-    saved_user, saved_phone = _get_saved_identity(conversation_id)
-    user = whatsapp_user or saved_user
-    phone = whatsapp_phone or saved_phone or user
-    user = user or phone
-    return user, phone
+def resolve_passenger(body: dict, headers=None) -> tuple[str, str, str]:
+    """ÚNICO lugar donde se reconoce al pasajero que escribe por WhatsApp.
+
+    Todas las herramientas de Livi (cotizar, pedir, consultar, cancelar, nombre, mensaje,
+    parada) tienen que usar esta función y ninguna debe leer el número por su cuenta.
+    Primero manda la conversación (dato de ElevenLabs, no depende del modelo) y recién
+    después el número que venga en el pedido. Nunca devuelve el ID de la empresa.
+    Devuelve (whatsapp_user, whatsapp_phone, conversation_id); vacíos si no se sabe quién es.
+    """
+    conversation_id = _conversation_id_from(body, headers)
+    user, phone = _get_saved_identity(conversation_id)
+    if _is_business_id(user):
+        user = ""
+    if _is_business_id(phone):
+        phone = ""
+    if not (user or phone):
+        user, phone = _whatsapp_user(body), _whatsapp_phone(body)
+        if user and not phone:
+            phone = _normalize_e164(user)
+    user = user or phone.removeprefix("+")
+    phone = phone or user
+    log.info("[ELEVEN PASAJERO] conversation_id=%s phone_fp=%s", conversation_id or "missing",
+             _diag_identity(re.sub(r"\D", "", phone)))
+    return user, phone, conversation_id
 
 
 def _save_whatsapp_quote(
@@ -883,6 +899,11 @@ def _save_trip(
         return cur.fetchone()["id"], tracking_token
 
 
+def _last10(value: object) -> str:
+    """Últimos 10 dígitos: el mismo celular puede estar guardado con o sin 549."""
+    return re.sub(r"\D", "", str(value or ""))[-10:]
+
+
 def _get_latest_active_trip(whatsapp_user: str) -> dict | None:
     """Busca el último viaje activo registrado por Livre."""
     if not whatsapp_user:
@@ -891,14 +912,14 @@ def _get_latest_active_trip(whatsapp_user: str) -> dict | None:
         cur.execute(
             """
             SELECT * FROM livi_trips
-            WHERE regexp_replace(COALESCE(whatsapp_user, ''), '[^0-9]', '', 'g') = %s
+            WHERE RIGHT(regexp_replace(COALESCE(whatsapp_user, ''), '[^0-9]', '', 'g'), 10) = %s
               AND status IN ('pending', 'searching', 'scheduled', 'assigned', 'accepted',
                              'arriving', 'in_progress', 'conflict')
               AND COALESCE(updated_at, created_at) > now() - make_interval(hours => %s)
             ORDER BY created_at DESC
             LIMIT 1;
             """,
-            [re.sub(r"\D", "", whatsapp_user), OPEN_TRIP_MAX_AGE_HOURS],
+            [_last10(whatsapp_user), OPEN_TRIP_MAX_AGE_HOURS],
         )
         return cur.fetchone()
 
@@ -915,15 +936,15 @@ def _get_open_trip_for_passenger(whatsapp_user: str, whatsapp_phone: str) -> dic
     La identidad llega con y sin '+' según el canal (conversation_init la guarda sin '+'),
     por eso no se compara por igualdad exacta.
     """
-    digits = re.sub(r"\D", "", whatsapp_user or whatsapp_phone or "")
+    digits = _last10(whatsapp_user or whatsapp_phone)
     if not digits:
         return None
     with get_cursor() as cur:
         cur.execute(
             """
             SELECT * FROM livi_trips
-            WHERE (regexp_replace(COALESCE(whatsapp_user, ''), '[^0-9]', '', 'g') = %s
-                   OR regexp_replace(COALESCE(whatsapp_phone, ''), '[^0-9]', '', 'g') = %s)
+            WHERE (RIGHT(regexp_replace(COALESCE(whatsapp_user, ''), '[^0-9]', '', 'g'), 10) = %s
+                   OR RIGHT(regexp_replace(COALESCE(whatsapp_phone, ''), '[^0-9]', '', 'g'), 10) = %s)
               AND status IN %s
               AND COALESCE(updated_at, created_at) > now() - make_interval(hours => %s)
             ORDER BY created_at DESC
@@ -1105,6 +1126,9 @@ async def conversation_init(request: Request, background: BackgroundTasks):
     caller_id = str(body.get("caller_id") or body.get("system__caller_id") or body.get("whatsapp_user") or parameters.get("caller_id") or parameters.get("system__caller_id") or parameters.get("whatsapp_user") or data.get("caller_id") or data.get("system__caller_id") or data.get("whatsapp_user") or metadata.get("caller_id") or metadata.get("system__caller_id") or metadata.get("whatsapp_user") or "").strip()
     called_number = str(body.get("called_number") or parameters.get("called_number") or data.get("called_number") or "").strip()
     conversation_id = str(body.get("conversation_id") or parameters.get("conversation_id") or data.get("conversation_id") or metadata.get("conversation_id") or body.get("system__conversation_id") or parameters.get("system__conversation_id") or data.get("system__conversation_id") or "").strip()
+    if _is_business_id(caller_id):
+        # El chat sigue a un mensaje enviado por Livre: el pasajero es el otro extremo.
+        caller_id = "" if _is_business_id(called_number) else called_number
     if not caller_id and conversation_id:
         saved_user, saved_phone = _get_saved_identity(conversation_id)
         caller_id = saved_user or saved_phone
@@ -1119,9 +1143,6 @@ async def conversation_init(request: Request, background: BackgroundTasks):
             parameters,
             data,
         )
-    if not caller_phone:
-        saved_user, saved_phone = _recent_single_identity()
-        caller_phone = _normalize_e164(saved_phone or saved_user)
 
     whatsapp_user = caller_phone.removeprefix("+") if caller_phone else caller_id.removeprefix("+")
 
@@ -1207,22 +1228,8 @@ async def elevenlabs_quote(request: Request):
     destino = (
         parameters.get("destino") or body.get("destino") or data.get("destino") or ""
     ).strip()
-    whatsapp_user = _whatsapp_user(body, parameters, data)
-    whatsapp_phone = _whatsapp_phone(body, parameters, data)
-    conversation_id = str(
-        body.get("conversation_id")
-        or parameters.get("conversation_id")
-        or data.get("conversation_id")
-        or body.get("tool_call_id")
-        or uuid.uuid4()
-    ).strip()
-
-    saved_user, saved_phone = _get_saved_identity(conversation_id)
-    whatsapp_user = whatsapp_user or saved_user
-    whatsapp_phone = whatsapp_phone or saved_phone or whatsapp_user
-    whatsapp_user = whatsapp_user or whatsapp_phone
-    if not whatsapp_user and not whatsapp_phone:
-        whatsapp_user, whatsapp_phone = _recent_single_identity()
+    whatsapp_user, whatsapp_phone, conversation_id = resolve_passenger(body, request.headers)
+    conversation_id = conversation_id or str(body.get("tool_call_id") or uuid.uuid4()).strip()
     if not whatsapp_user and conversation_id:
         existing = _get_existing_trip(conversation_id) or {}
         whatsapp_user = str(existing.get("whatsapp_user") or "").strip()
@@ -1291,7 +1298,7 @@ async def elevenlabs_trip_status(request: Request):
 
     parameters = body.get("parameters", {}) or {}
     data = body.get("data", {}) or {}
-    whatsapp_user = _whatsapp_user(body, parameters, data)
+    whatsapp_user, _, _ = resolve_passenger(body, request.headers)
     if not whatsapp_user:
         return {"result": "No pude identificar al pasajero de WhatsApp."}
 
@@ -1526,14 +1533,7 @@ async def elevenlabs_trip(request: Request):
     # Log de diagnóstico profundo: ¿Qué recibimos al intentar registrar el viaje?
     log.info("[DIAGNOSTICO REGISTRO] Payload recibido: %s", data)
     
-    whatsapp_user = _whatsapp_user(body, parameters, data)
-    whatsapp_phone = _whatsapp_phone(body, parameters, data)
-    saved_user, saved_phone = _get_saved_identity(conversation_id)
-    whatsapp_user = whatsapp_user or saved_user
-    whatsapp_phone = whatsapp_phone or saved_phone or whatsapp_user
-    whatsapp_user = whatsapp_user or whatsapp_phone
-    if not whatsapp_user and not whatsapp_phone:
-        whatsapp_user, whatsapp_phone = _recent_single_identity()
+    whatsapp_user, whatsapp_phone, _ = resolve_passenger(body, request.headers)
     if not whatsapp_user and conversation_id:
         saved_trip = _get_existing_trip(conversation_id) or {}
         whatsapp_user = str(saved_trip.get("whatsapp_user") or "").strip()
@@ -1845,13 +1845,10 @@ async def elevenlabs_cancel(request: Request):
 
     parameters = body.get("parameters", {}) or {}
     data = body.get("data", {}) or {}
-    whatsapp_user = _whatsapp_user(body, parameters, data)
-    conversation_id = str(body.get("conversation_id") or parameters.get("conversation_id") or data.get("conversation_id") or body.get("system__conversation_id") or parameters.get("system__conversation_id") or data.get("system__conversation_id") or "").strip()
+    whatsapp_user, whatsapp_phone, conversation_id = resolve_passenger(body, request.headers)
     # El motivo es opcional: cancelar en un solo paso. Sin motivo se registra un texto genérico.
     raw_reason = str(body.get("reason") or parameters.get("reason") or data.get("reason") or "").strip()
     reason = (raw_reason or "Cancelado por el pasajero por WhatsApp")[:500]
-    if not whatsapp_user and conversation_id:
-        whatsapp_user, _ = _get_saved_identity(conversation_id)
     if not whatsapp_user and conversation_id:
         with get_cursor() as cur:
             cur.execute("SELECT whatsapp_user FROM livi_trips WHERE conversation_id = %s ORDER BY created_at DESC LIMIT 1", [conversation_id])
@@ -1866,9 +1863,9 @@ async def elevenlabs_cancel(request: Request):
             cur.execute(
                 """SELECT * FROM livi_trips
                    WHERE conversation_id = %s
-                     AND status IN ('pending', 'searching', 'scheduled', 'assigned', 'arriving', 'in_progress', 'conflict')
+                     AND status IN %s
                    ORDER BY created_at DESC LIMIT 1""",
-                [conversation_id],
+                (conversation_id, OPEN_TRIP_STATUSES),
             )
             trip = cur.fetchone()
         else:
@@ -1876,10 +1873,11 @@ async def elevenlabs_cancel(request: Request):
         if not trip:
             cur.execute(
                 """SELECT * FROM livi_trips
-                   WHERE whatsapp_user = %s
-                     AND status IN ('pending', 'searching', 'scheduled', 'assigned', 'arriving', 'in_progress', 'conflict')
+                   WHERE (RIGHT(regexp_replace(COALESCE(whatsapp_user, ''), '[^0-9]', '', 'g'), 10) = %s
+                          OR RIGHT(regexp_replace(COALESCE(whatsapp_phone, ''), '[^0-9]', '', 'g'), 10) = %s)
+                     AND status IN %s
                    ORDER BY created_at DESC LIMIT 1""",
-                [whatsapp_user],
+                (_last10(whatsapp_phone or whatsapp_user), _last10(whatsapp_phone or whatsapp_user), OPEN_TRIP_STATUSES),
             )
             trip = cur.fetchone()
         if not trip:
@@ -1889,9 +1887,9 @@ async def elevenlabs_cancel(request: Request):
             """UPDATE livi_trips
                SET status='cancelled', conflict_reason=%s, updated_at=NOW()
              WHERE id=%s
-               AND status IN ('pending', 'searching', 'scheduled', 'assigned', 'arriving', 'in_progress', 'conflict')
+               AND status IN %s
              RETURNING id, status, assigned_driver_user_id""",
-            [f"cancelled_by_passenger: {reason}", trip["id"]],
+            (f"cancelled_by_passenger: {reason}", trip["id"], OPEN_TRIP_STATUSES),
         )
         cancelled = cur.fetchone()
         if not cancelled:
@@ -1939,7 +1937,7 @@ def _get_chat_eligible_trip_by_conversation(conversation_id: str) -> dict | None
 
 
 def _get_chat_eligible_trip(whatsapp_user: str, whatsapp_phone: str) -> dict | None:
-    digits = re.sub(r"\D", "", whatsapp_user or whatsapp_phone or "")
+    digits = _last10(whatsapp_user or whatsapp_phone)
     if not digits:
         return None
     with get_cursor() as cur:
@@ -1947,8 +1945,8 @@ def _get_chat_eligible_trip(whatsapp_user: str, whatsapp_phone: str) -> dict | N
             """
             SELECT id, origen, destino, status, tracking_token, assigned_driver_user_id
             FROM livi_trips
-            WHERE (regexp_replace(COALESCE(whatsapp_user, ''), '[^0-9]', '', 'g') = %s
-                   OR regexp_replace(COALESCE(whatsapp_phone, ''), '[^0-9]', '', 'g') = %s)
+            WHERE (RIGHT(regexp_replace(COALESCE(whatsapp_user, ''), '[^0-9]', '', 'g'), 10) = %s
+                   OR RIGHT(regexp_replace(COALESCE(whatsapp_phone, ''), '[^0-9]', '', 'g'), 10) = %s)
               AND assigned_driver_user_id IS NOT NULL
               AND (
                     status IN %s
@@ -1974,7 +1972,8 @@ async def elevenlabs_passenger_trip_check(request: Request):
         raise HTTPException(status_code=401, detail="Secreto de herramienta inválido")
     body = json.loads(raw_body.decode("utf-8") or "{}")
     parameters = body.get("parameters", {}) or {}
-    phone = re.sub(r"\D", "", str(body.get("whatsapp_phone") or parameters.get("whatsapp_phone") or ""))
+    _, phone, _ = resolve_passenger(body, request.headers)
+    phone = re.sub(r"\D", "", phone)
     if not phone:
         return {"result": "No pude identificar el número del pasajero. Pedile que lo repita."}
     trip = _get_open_trip_for_passenger("", phone)
@@ -2001,7 +2000,8 @@ async def elevenlabs_passenger_name(request: Request):
         raise HTTPException(status_code=401, detail="Secreto de herramienta inválido")
     body = json.loads(raw_body.decode("utf-8") or "{}")
     parameters = body.get("parameters", {}) or {}
-    phone = re.sub(r"\D", "", str(body.get("whatsapp_phone") or parameters.get("whatsapp_phone") or ""))
+    _, phone, _ = resolve_passenger(body, request.headers)
+    phone = re.sub(r"\D", "", phone)
     name = " ".join(str(body.get("name") or parameters.get("name") or "").split())[:160]
     if not phone or not name:
         return {"result": "No pude guardar el nombre. Pedile que lo repita."}
@@ -2060,11 +2060,7 @@ async def elevenlabs_passenger_message(request: Request):
     if not message:
         return {"result": "¿Qué querés decirle al conductor? Escribilo en un mensaje."}
 
-    whatsapp_user = _whatsapp_user(body, parameters, data)
-    whatsapp_phone = _whatsapp_phone(body, parameters, data)
-    conversation_id = str(body.get("conversation_id") or parameters.get("conversation_id") or data.get("conversation_id") or "").strip()
-    if conversation_id and not (whatsapp_user or whatsapp_phone):
-        whatsapp_user, whatsapp_phone = _get_saved_identity(conversation_id)
+    whatsapp_user, whatsapp_phone, conversation_id = resolve_passenger(body, request.headers)
 
     trip = _get_chat_eligible_trip(whatsapp_user, whatsapp_phone)
     if not trip and conversation_id:

@@ -124,14 +124,16 @@ async def elevenlabs_passenger_add_stop(request: Request):
     if not secret or not hmac.compare_digest(request.headers.get("x-livre-tool-secret", ""), secret):
         raise HTTPException(status_code=401, detail="Firma inválida")
     body = await request.json()
-    phone = "".join(ch for ch in str(body.get("whatsapp_phone") or "") if ch.isdigit())
+    from app.voice.elevenlabs_trip import _last10, resolve_passenger
+    _, phone, _ = resolve_passenger(body, request.headers)
+    phone = _last10(phone)
     address = str(body.get("address") or "").strip()
     if not phone or len(address) < 3:
         return {"result": "Necesito el número del pasajero y la dirección de la parada."}
     with get_cursor() as cur:
         cur.execute(
             """SELECT id FROM livi_trips
-               WHERE regexp_replace(COALESCE(whatsapp_user, ''), '[^0-9]', '', 'g') = %s
+               WHERE RIGHT(regexp_replace(COALESCE(whatsapp_user, ''), '[^0-9]', '', 'g'), 10) = %s
                  AND status IN ('searching','pending','assigned','accepted','arriving','in_progress')
                  AND created_at > NOW() - INTERVAL '12 hours'
                ORDER BY created_at DESC LIMIT 1""",

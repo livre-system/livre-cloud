@@ -13,6 +13,7 @@ import httpx
 API = "https://api.elevenlabs.io/v1/convai"
 OLD_VARS = {"livre_whatsapp_user", "livre_whatsapp_phone"}
 NEW_VAR = "system__caller_id"
+CONVERSATION_VAR = "system__conversation_id"
 
 
 def _swap(node) -> int:
@@ -35,6 +36,25 @@ def _swap(node) -> int:
     return changed
 
 
+def _ensure_conversation_id(cfg: dict) -> int:
+    """Toda herramienta que llama a nuestro servidor manda el ID de la conversación.
+
+    Con ese dato el servidor sabe quién escribe aunque system__caller_id traiga el ID de
+    la empresa (pasa cuando el pasajero responde a un mensaje que mandó Livre).
+    """
+    schema = cfg.get("api_schema") or {}
+    if cfg.get("type") != "webhook" or "/elevenlabs/" not in str(schema.get("url") or ""):
+        return 0
+    body = schema.get("request_body_schema")
+    if not isinstance(body, dict) or not isinstance(body.get("properties"), dict):
+        return 0
+    current = body["properties"].get("conversation_id") or {}
+    if current.get("dynamic_variable") == CONVERSATION_VAR:
+        return 0
+    body["properties"]["conversation_id"] = {"type": "string", "dynamic_variable": CONVERSATION_VAR}
+    return 1
+
+
 def fix_whatsapp_tool_vars(httpx_client=httpx) -> None:
     key = os.getenv("ELEVENLABS_API_KEY", "").strip()
     agent = os.getenv("ELEVENLABS_AGENT_ID", "").strip()
@@ -52,7 +72,9 @@ def fix_whatsapp_tool_vars(httpx_client=httpx) -> None:
             if t.status_code >= 400:
                 continue
             cfg = t.json().get("tool_config") or {}
-            n = _swap(cfg)
+            n = _swap(cfg) + _ensure_conversation_id(cfg)
+            props = ((cfg.get("api_schema") or {}).get("request_body_schema") or {}).get("properties") or {}
+            print(f">>> [WA VARS] {cfg.get('name')}: conversacion={(props.get('conversation_id') or {}).get('dynamic_variable') or 'no'}", flush=True)
             if not n:
                 continue
             r = httpx_client.patch(f"{API}/tools/{tid}", headers=h, json={"tool_config": cfg}, timeout=15)
