@@ -44,7 +44,15 @@ def check_whatsapp_agent(httpx_client=httpx) -> None:
         if st.status_code < 400:
             sj = st.json()
             w = sj.get("conversation_initiation_client_data_webhook") or {}
-            print(f">>> [WA SALUD] workspace webhook_inicio={_u(w.get('url') or '').path or 'no'} claves={sorted(sj)}", flush=True)
+            print(f">>> [WA SALUD] workspace webhook_inicio={_u(w.get('url') or '').path or 'no'}", flush=True)
+            if not w.get("url"):
+                # Sin este webhook ElevenLabs no le pide los datos del pasajero al servidor y
+                # cada mensaje de WhatsApp falla ("Missing required dynamic variables").
+                base = os.getenv("PUBLIC_API_URL", "https://livre-cloud-production.up.railway.app").rstrip("/")
+                fix = httpx_client.patch(f"{API}/settings", headers={**h, "Content-Type": "application/json"},
+                                         json={"conversation_initiation_client_data_webhook": {"url": f"{base}/elevenlabs/initiation", "request_headers": {}}},
+                                         timeout=15)
+                print(f">>> [WA SALUD] webhook de inicio restaurado PATCH {fix.status_code} {'' if fix.status_code < 400 else fix.text[:200]}", flush=True)
         else:
             print(f">>> [WA SALUD] settings GET {st.status_code}", flush=True)
         wl = httpx_client.get("https://api.elevenlabs.io/v1/workspace/webhooks", headers=h, params={"include_usages": "true"}, timeout=15)
