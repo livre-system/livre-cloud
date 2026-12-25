@@ -7,6 +7,7 @@ import os
 import uuid
 from fastapi import APIRouter, HTTPException, Request
 import httpx
+from app.core.names import first_name
 from app.core.database import get_cursor
 
 router = APIRouter(prefix="/webhooks/elevenlabs", tags=["elevenlabs-custom-channel"])
@@ -48,7 +49,7 @@ async def _send(text: str, user: str, phone: str, conversation_id: str | None = 
             (identity_digits, identity_digits),
         )
         row = cur.fetchone()
-        saved_name = (str((row or {}).get("passenger_name") or "").strip().split() or [""])[0]
+        saved_name = first_name((row or {}).get("passenger_name"))
     payload = {
         "data": {"type": "user_message", "text": text, "user_identifier": user},
         "user_message_id": f"livre_{uuid.uuid4().hex}",

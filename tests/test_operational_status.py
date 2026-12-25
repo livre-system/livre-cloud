@@ -195,7 +195,7 @@ def test_driver_trip_serializes_commercial_fare_fields():
         "destination": "Ingeniero White",
         "status": "assigned",
         "created_at": None,
-        "driver_name": "Conductor prueba",
+        "driver_name": "Conductor",
         "plate": "AA123BB",
         "vehicle_model": "Fiat Cronos",
         "vehicle_color": "Blanco",

@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
+from app.core.names import display_name
 from app.core.database import get_cursor
 from app.voice.elevenlabs_trip import (
     ELEVENLABS_AGENT_ID,
@@ -136,7 +137,7 @@ def _send_template(recipient: str, summary: dict, start: date, end: date) -> int
     if not api_key:
         raise RuntimeError("ELEVENLABS_API_KEY no configurada")
     params = [
-        summary["driver_name"],
+        display_name(summary["driver_name"]),
         period_label(start, end),
         str(summary["trips"]),
         _money(summary["total"]),

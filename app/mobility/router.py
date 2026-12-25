@@ -16,6 +16,7 @@ import httpx
 import json
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request, Response
 
+from app.core.names import display_name, first_name
 from app.core.database import get_cursor, get_cursor_dep
 from app.core.jwt import optional_auth, require_auth, require_driver
 from app.crm.router import _require_crm_operator
@@ -117,8 +118,18 @@ def _trip_or_404(cur, trip_id: int):
 
 
 def _public_driver_first_name(value: str | None) -> str | None:
-    name = " ".join(str(value or "").split()).strip()
-    return name.split(" ", 1)[0] if name else None
+    return display_name(value) or None
+
+
+def _passenger_first_name(value: str | None) -> str | None:
+    """El conductor ve solo el primer nombre; "Pasajero web" es un texto que la app reconoce."""
+    if str(value or "").strip().casefold() == "pasajero web":
+        return value
+    return display_name(value) or None
+
+
+def _with_driver_first_name(rows) -> list[dict]:
+    return [{**row, "driver_name": display_name(row.get("driver_name")) or None} for row in rows]
 
 
 def _public_trip(trip) -> PublicTrip:
@@ -127,7 +138,7 @@ def _public_trip(trip) -> PublicTrip:
         origin=trip["origen"],
         destination=trip["destino"],
         status=trip["status"],
-        driver_name=trip["tracking_driver_name"],
+        driver_name=_public_driver_first_name(trip["tracking_driver_name"]),
         plate=trip.get("tracking_plate"),
         vehicle_model=trip.get("tracking_vehicle_model"),
         vehicle_color=trip.get("tracking_vehicle_color"),
@@ -787,7 +798,7 @@ def crm_passenger_messages(cur=Depends(get_cursor_dep), user: dict = Depends(_re
            WHERE m.channel = 'passenger_chat'
            ORDER BY m.created_at DESC LIMIT 200"""
     )
-    return cur.fetchall()
+    return _with_driver_first_name(cur.fetchall())
 
 
 def _driver_trip_or_404(cur, trip_id: int, user: dict, include_terminal: bool = False):
@@ -819,7 +830,7 @@ def _driver_trip_or_404(cur, trip_id: int, user: dict, include_terminal: bool = 
                    NULLIF(TRIM(CONCAT_WS(' ', NULLIF(passenger.first_name, ''), NULLIF(passenger.last_name, '-'))), ''),
                    t.whatsapp_user
                ) AS passenger_name,
-               NULLIF(TRIM(passenger.first_name), '') AS contact_name,
+               NULLIF(TRIM(CONCAT_WS(' ', passenger.first_name, NULLIF(passenger.last_name, '-'))), '') AS contact_name,
                COALESCE(
                    CASE WHEN length(regexp_replace(COALESCE(t.whatsapp_phone, ''), '[^0-9]', '', 'g')) >= 8 THEN t.whatsapp_phone END,
                    NULLIF(TRIM(passenger.phone), ''), t.whatsapp_phone
@@ -856,11 +867,11 @@ def _driver_fare(trip) -> float | None:
 
 def _requested_by(trip) -> str | None:
     """Primer nombre de quien pidió el viaje, solo si es otra persona que quien espera."""
-    contact = str(trip.get("contact_name") or "").split()
-    passenger = str(trip.get("passenger_name") or "").split()
-    if not contact or not passenger or contact[0].casefold() == passenger[0].casefold():
+    contact = first_name(trip.get("contact_name"))
+    passenger = display_name(trip.get("passenger_name"))
+    if not contact or not passenger or contact.casefold() == passenger.casefold():
         return None
-    return contact[0]
+    return contact
 
 
 def _driver_trip(trip) -> DriverTrip:
@@ -870,7 +881,7 @@ def _driver_trip(trip) -> DriverTrip:
         destination=trip["destino"],
         status=trip["status"],
         created_at=trip["created_at"],
-        driver_name=trip["tracking_driver_name"],
+        driver_name=_public_driver_first_name(trip["tracking_driver_name"]),
         plate=trip["tracking_plate"],
         vehicle_model=trip["tracking_vehicle_model"],
         vehicle_color=trip["tracking_vehicle_color"],
@@ -904,7 +915,7 @@ def _driver_trip(trip) -> DriverTrip:
         final_fare=float(trip["final_fare"]) if trip["final_fare"] is not None else None,
         fare_source=trip["fare_source"],
         scheduled_at=trip.get("scheduled_at"),
-        passenger_name=trip.get("passenger_name"),
+        passenger_name=_passenger_first_name(trip.get("passenger_name")),
         passenger_phone=trip.get("whatsapp_phone"),
         requested_by_name=_requested_by(trip),
     )
@@ -973,7 +984,7 @@ def _history_response(cur, user_id: str, date_from: date, date_to: date) -> dict
                 "discount_percentage": row["discount_percentage"],
                 "discount_amount": row["discount_amount"],
                 "final_fare": row["final_fare"], "fare_source": row["fare_source"],
-                "passenger_name": row.get("passenger_name"),
+                "passenger_name": _passenger_first_name(row.get("passenger_name")),
                 "origen_latitude": row.get("origen_latitude"), "origen_longitude": row.get("origen_longitude"),
                 "destino_latitude": row.get("destino_latitude"), "destino_longitude": row.get("destino_longitude"),
                 "route_distance_km": row.get("route_distance_km"),
@@ -1182,7 +1193,7 @@ def driver_trips(cur=Depends(get_cursor_dep), user: dict = Depends(require_drive
                    NULLIF(TRIM(CONCAT_WS(' ', NULLIF(passenger.first_name, ''), NULLIF(passenger.last_name, '-'))), ''),
                    t.whatsapp_user
                ) AS passenger_name,
-               NULLIF(TRIM(passenger.first_name), '') AS contact_name,
+               NULLIF(TRIM(CONCAT_WS(' ', passenger.first_name, NULLIF(passenger.last_name, '-'))), '') AS contact_name,
                COALESCE(
                    CASE WHEN length(regexp_replace(COALESCE(t.whatsapp_phone, ''), '[^0-9]', '', 'g')) >= 8 THEN t.whatsapp_phone END,
                    NULLIF(TRIM(passenger.phone), ''), t.whatsapp_phone
@@ -1535,8 +1546,7 @@ def _driver_first_name(cur, user: dict) -> str:
             name = str(row.get("name") or "").strip()
         except Exception:  # noqa: BLE001
             name = ""
-    first = name.split()[0] if name else ""
-    return first.capitalize() if first and first.islower() else (first or "conductor")
+    return first_name(name) or "conductor"
 
 
 @router.get("/driver/handie/{session_id}/voice-token")
@@ -1877,7 +1887,7 @@ def base_messages(cur=Depends(get_cursor_dep), user: dict = Depends(_require_crm
            WHERE m.channel = 'base'
            ORDER BY m.created_at DESC LIMIT 100"""
     )
-    return cur.fetchall()
+    return _with_driver_first_name(cur.fetchall())
 
 
 @router.post("/base/messages", status_code=201)
@@ -2171,7 +2181,7 @@ def driver_active_locations(
     return [
         {
             "driver_user_id": row["driver_user_id"],
-            "driverName": row["driver_name"] or "Conductor activo",
+            "driverName": display_name(row["driver_name"]) or "Conductor activo",
             "latitude": float(row["latitude"]),
             "longitude": float(row["longitude"]),
             "location_updated_at": row["location_updated_at"].isoformat() if row["location_updated_at"] else None,
