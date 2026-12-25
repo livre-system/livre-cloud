@@ -30,6 +30,12 @@ def check_whatsapp_agent(httpx_client=httpx) -> None:
             print(f">>> [WA SALUD] agente={agent[-6:]} llm={prompt.get('llm')} prompt_chars={len(prompt.get('prompt') or '')} "
                   f"tools={len(prompt.get('tool_ids') or [])} text_only={(cc.get('conversation') or {}).get('text_only')} "
                   f"webhook_inicio={'si' if wh.get('url') else 'no'} overrides_ok={bool((ps.get('overrides') or {}))}", flush=True)
+            from urllib.parse import urlparse
+            ov = ps.get("overrides") or {}
+            dv = ((cc.get("agent") or {}).get("dynamic_variables") or {}).get("dynamic_variable_placeholders") or {}
+            print(f">>> [WA SALUD] webhook_host={urlparse(wh.get('url') or '').netloc} webhook_path={urlparse(wh.get('url') or '').path} "
+                  f"usar_webhook={ov.get('enable_conversation_initiation_client_data_from_webhook')} "
+                  f"placeholders={sorted(dv)} ps_claves={sorted(ps)}", flush=True)
     except Exception as exc:  # noqa: BLE001
         print(f">>> [WA SALUD] agente error {type(exc).__name__}", flush=True)
     try:
