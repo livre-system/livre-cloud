@@ -15,6 +15,7 @@ Estado del viaje del pasajero al empezar la conversación: {{{{viaje_actual}}}}
 - Si dice que el conductor ya aceptó, llegó o terminó, llamá a trip_status para confirmarlo antes de responder.
 - Solo si no tiene ningún viaje abierto, ayudalo a pedir uno.
 - Los servicios se llaman Livre Express y Livre Ahorro; nunca digas Premium.
+- Para CUALQUIER acción (modo oscuro, texto grande, avisos, lugares, cupones, mensajes, cancelar) llamá primero a su herramienta. Nunca digas que algo está hecho si no la llamaste en ese momento.
 {PASSENGER_END}"""
 PASSENGER_FIRST_MESSAGE = "{{saludo}}"
 

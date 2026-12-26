@@ -12,6 +12,8 @@ import httpx
 PROMPT = (Path(__file__).with_name("whatsapp_prompt.txt")).read_text(encoding="utf-8").strip()
 # Baja para que ante el mismo mensaje responda siempre igual.
 TEMPERATURE = 0.1
+# Elegido con pedidos simulados: gpt-4.1-mini registraba sin confirmar.
+SETTINGS = {"prompt": PROMPT, "temperature": TEMPERATURE, "llm": "gpt-6-luna", "reasoning_effort": "low"}
 
 
 def apply_whatsapp_prompt(httpx_client=httpx) -> None:
@@ -28,10 +30,10 @@ def apply_whatsapp_prompt(httpx_client=httpx) -> None:
             print(f">>> [WA GUION] GET {current.status_code}", flush=True)
             return
         prompt = current.json()["conversation_config"]["agent"].get("prompt") or {}
-        if prompt.get("prompt") == PROMPT and prompt.get("temperature") == TEMPERATURE:
+        if all(prompt.get(k) == v for k, v in SETTINGS.items()):
             print(">>> [WA GUION] ya estaba aplicado", flush=True)
             return
-        body = {"conversation_config": {"agent": {"prompt": {"prompt": PROMPT, "temperature": TEMPERATURE}}}}
+        body = {"conversation_config": {"agent": {"prompt": SETTINGS}}}
         resp = httpx_client.patch(url, headers=headers, json=body, timeout=20)
         print(f">>> [WA GUION] PATCH {resp.status_code}{'' if resp.status_code < 400 else ' ' + resp.text[:300]}", flush=True)
     except Exception as exc:  # noqa: BLE001

@@ -1356,7 +1356,7 @@ def _confirm_pending(query: str, user_id: str, chat_id: str | None) -> str | Non
 
 
 def _run_tool_chain(system_prompt: str, chat_messages: list[dict], user_id: str | None = None, chat_id: str | None = None) -> str:
-    """Orden: OpenAI (pago, principal) -> Groq (gratis) -> Gemini (gratis, último recurso)."""
+    """Orden: OpenAI (pago, principal) -> Groq (respaldo)."""
     import time
     from app.chat.admin_lookup import TOOL_SPECS, execute_tool
     from app.llm import call_log
@@ -1377,7 +1377,6 @@ def _run_tool_chain(system_prompt: str, chat_messages: list[dict], user_id: str 
             return set_driver_availability(str(args.get("chofer", "")), str(args.get("estado", "")))
         return execute_tool(name, args)
     from app.llm.tools_loop import run_openai_compatible
-    from app.llm.gemini import generate_with_tools, _load_api_keys
 
     chain = []
     if os.getenv("OPENAI_API_KEY"):
@@ -1388,11 +1387,6 @@ def _run_tool_chain(system_prompt: str, chat_messages: list[dict], user_id: str 
         chain.append(("groq", os.getenv("GROQ_TOOL_MODEL", "llama-3.3-70b-versatile"), lambda m: run_openai_compatible(
             "https://api.groq.com/openai/v1/chat/completions", os.getenv("GROQ_API_KEY"), m,
             system_prompt, chat_messages, specs, execute)))
-    gemini_keys = _load_api_keys()
-    if gemini_keys:
-        gmodel = os.getenv("LLM_MODEL", "gemini-3.1-flash-lite")
-        chain.append(("gemini", gmodel, lambda m: (generate_with_tools(
-            system_prompt, chat_messages, specs, execute, model=m, keys=gemini_keys), [])))
 
     print(f">>> [LLM] cadena={[name for name, _, _ in chain] or 'VACIA'}", flush=True)
     last_error = None
@@ -1450,7 +1444,7 @@ def _build_system_prompt(user_id: str, query: str = "", chat_id: str | None = No
 
 def _is_quota_error(e: Exception) -> bool:
     msg = str(e)
-    return "429" in msg or "503" in msg or "fallaron" in msg
+    return "429" in msg or "503" in msg or "fallaron" in msg or msg.startswith("OpenAI")
 
 
 def _get_fallback_provider(provider_name: str):
@@ -1571,12 +1565,10 @@ def delete_chat(chat_id: str, user: dict = Depends(require_auth)):
 def livi_llm_status(limit: int = 20, user: dict = Depends(require_auth)):
     """Qué proveedores están configurados y qué modelo respondió las últimas consultas. Sin secretos."""
     from app.llm import call_log
-    from app.llm.gemini import _load_api_keys
     return {
         "chain": [
             {"provider": "openai", "configured": bool(os.getenv("OPENAI_API_KEY")), "model": os.getenv("OPENAI_MODEL", "gpt-4.1-mini")},
             {"provider": "groq", "configured": bool(os.getenv("GROQ_API_KEY")), "model": os.getenv("GROQ_TOOL_MODEL", "llama-3.3-70b-versatile")},
-            {"provider": "gemini", "configured": bool(_load_api_keys()), "model": os.getenv("LLM_MODEL", "gemini-3.1-flash-lite")},
         ],
         "recent_calls": call_log.recent(max(1, min(limit, 50))),
     }

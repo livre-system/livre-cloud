@@ -100,6 +100,8 @@ async def lifespan(app: FastAPI):
     except Exception as exc:  # noqa: BLE001
         print(f">>> [WA PROMPT] import/err: {type(exc).__name__}", flush=True)
     try:
+        from app.voice.agent_models import apply_voice_models
+        apply_voice_models()
         from app.voice.agent_rules_patch import patch_passenger_agent
         patch_passenger_agent()
     except Exception as exc:  # noqa: BLE001
