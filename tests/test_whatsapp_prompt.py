@@ -59,7 +59,7 @@ def test_replaces_whole_prompt_once(monkeypatch):
     monkeypatch.setenv("ELEVENLABS_AGENT_ID", "a")
     client = _Client({"prompt": "viejo", "temperature": 1.0})
     wp.apply_whatsapp_prompt(client)
-    assert client.sent == [{"prompt": wp.PROMPT, "temperature": wp.TEMPERATURE}]
+    assert client.sent == [wp.SETTINGS]
     client = _Client(client.sent[0])
     wp.apply_whatsapp_prompt(client)
     assert client.sent == []

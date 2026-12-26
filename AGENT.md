@@ -794,3 +794,9 @@ Cuando el dueño pregunte "¿cuándo hicimos un backup?", la respuesta está ac�
 
 - `POST /mobility/driver/trips/{id}/trace` recibe los puntos GPS que el teléfono guardó mientras no había internet. Manda la antigüedad de cada punto (`age_ms`), no la hora, porque el reloj del teléfono puede estar mal. Reenviar el mismo lote no duplica; en un viaje terminado sólo entran puntos anteriores al final.
 - La app del conductor anota cada punto antes de mandarlo (`js/trace-queue.js`) y lo borra cuando el servidor lo confirma. Falta lo mismo en la parte nativa (`LocationService.java`): con la app en segundo plano y sin internet, esos puntos todavía se pierden. Necesita una APK nueva.
+
+## Modelos de IA
+
+- **WhatsApp:** `gpt-6-luna`, esfuerzo `low` (`app/voice/whatsapp_prompt.py`). `gpt-4.1-mini` se descartó: registraba el viaje sin confirmar.
+- **Voz en app de pasajeros y app del conductor:** `deepseek-v41-flash` (`app/voice/agent_models.py`), el mismo que el agente del dashboard. Se aplican en cada inicio: lo que se cambie a mano en ElevenLabs se pierde.
+- **Servidor (chat del dashboard y respaldos):** OpenAI y, si falla, Groq. Gemini ya no se usa; quien pida `gemini` recibe OpenAI (`app/llm/factory.py`). Sólo queda en `gemini_live.py`, que no está en uso.

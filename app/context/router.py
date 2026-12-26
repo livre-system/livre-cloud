@@ -427,11 +427,11 @@ def synthesize(body: SynthesizeRequest, user: dict = Depends(require_auth)):
 
 
 def _generate_voice_reply(messages: list) -> str:
-    """Misma cadena de respaldo que el chat de texto: openai, groq y luego gemini."""
+    """Misma cadena de respaldo que el chat de texto: openai y luego groq."""
     from app.llm.factory import get_llm_provider
     last_error = None
-    for name, key_env in (("openai", "OPENAI_API_KEY"), ("groq", "GROQ_API_KEY"), ("gemini", None)):
-        if key_env and not os.getenv(key_env):
+    for name, key_env in (("openai", "OPENAI_API_KEY"), ("groq", "GROQ_API_KEY")):
+        if not os.getenv(key_env):
             continue
         try:
             return get_llm_provider(name).generate(messages)
@@ -469,7 +469,7 @@ async def voice_chat(
         # 4. Traer historial del chat
         history = repo.get_messages(chat_id, user["id"])
 
-        # 5. Generar respuesta con el proveedor normal (Gemini/Grok)
+        # 5. Generar respuesta con el proveedor normal (OpenAI/Groq)
         system_prompt = _build_system_prompt(user_id=user["id"], query=transcript)
         messages = [{"role": "system", "content": system_prompt}]
         messages += [{"role": m["role"], "content": m["content"]} for m in history]

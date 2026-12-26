@@ -14,6 +14,7 @@ import time
 import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 
+from app.voice.agent_models import VOICE_LLM
 from app.core.names import first_name
 from app.core.jwt import optional_auth
 
@@ -225,7 +226,7 @@ def create_passenger_voice_agent(x_admin_token: str | None = Header(default=None
                 "language": "es",
                 "prompt": {
                     "prompt": PROMPT,
-                    "llm": "gemini-2.5-flash",
+                    "llm": VOICE_LLM,
                     "temperature": 0.3,
                     "tools": TOOLS,
                 },
