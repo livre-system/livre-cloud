@@ -20,6 +20,18 @@ class LocationUpdate(BaseModel):
     device_id: str = Field(min_length=8, max_length=100)
 
 
+class TracePoint(BaseModel):
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
+    # Antigüedad del punto y no la hora: el reloj del teléfono puede estar mal.
+    age_ms: int = Field(ge=0, le=24 * 60 * 60 * 1000)
+
+
+class TraceBatch(BaseModel):
+    device_id: str = Field(min_length=8, max_length=100)
+    points: list[TracePoint] = Field(min_length=1, max_length=500)
+
+
 class StatusUpdate(BaseModel):
     status: TripStatus
     reason: str | None = Field(default=None, max_length=500)

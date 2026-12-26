@@ -42,6 +42,7 @@ from app.mobility.schemas import (
     HandieReassignRequest,
     HandieVoiceEventCreate,
     LocationUpdate,
+    TraceBatch,
     PassengerTrackingTrip,
     PublicTrip,
     StatusUpdate,
@@ -1401,6 +1402,57 @@ def driver_trip_trace(
             for row in cur.fetchall()
         ],
     }
+
+
+@router.post("/driver/trips/{trip_id}/trace")
+def driver_upload_trip_trace(
+    trip_id: int,
+    payload: TraceBatch,
+    cur=Depends(get_cursor_dep),
+    user: dict = Depends(require_driver),
+):
+    """Suma al recorrido los puntos que el teléfono guardó mientras no había internet.
+
+    No mueve la posición en vivo. Se puede reenviar el mismo lote: no duplica puntos.
+    Acepta viajes ya terminados, pero sólo puntos anteriores al final.
+    """
+    _require_current_driver_device(cur, user, payload.device_id)
+    cur.execute(
+        """SELECT status, created_at FROM livi_trips
+            WHERE id = %s AND assigned_driver_user_id = %s FOR UPDATE""",
+        (trip_id, user["id"]),
+    )
+    trip = cur.fetchone()
+    if not trip:
+        raise HTTPException(status_code=404, detail="Viaje no encontrado")
+    if trip["status"] not in {"assigned", "arriving", "in_progress", "completed"}:
+        return {"trip_id": trip_id, "stored": 0}
+    cur.execute(
+        """
+        INSERT INTO livre_trip_location_history
+            (trip_id, driver_user_id, latitude, longitude, recorded_at)
+        SELECT %(trip)s, %(driver)s, p.lat, p.lng, NOW() - p.age * INTERVAL '1 millisecond'
+          FROM UNNEST(%(lats)s::float8[], %(lngs)s::float8[], %(ages)s::float8[]) AS p(lat, lng, age)
+         WHERE NOW() - p.age * INTERVAL '1 millisecond' >= %(created)s
+           AND NOW() - p.age * INTERVAL '1 millisecond' <= COALESCE(
+                 (SELECT MAX(e.created_at) FROM livre_trip_audit_events e
+                   WHERE e.trip_id = %(trip)s AND e.new_status = 'completed'), NOW())
+           AND NOT EXISTS (
+                 SELECT 1 FROM livre_trip_location_history h
+                  WHERE h.trip_id = %(trip)s AND h.latitude = p.lat AND h.longitude = p.lng
+                    AND h.recorded_at BETWEEN NOW() - p.age * INTERVAL '1 millisecond' - INTERVAL '2 minutes'
+                                          AND NOW() - p.age * INTERVAL '1 millisecond' + INTERVAL '2 minutes')
+        """,
+        {
+            "trip": trip_id, "driver": user["id"], "created": trip["created_at"],
+            "lats": [p.latitude for p in payload.points],
+            "lngs": [p.longitude for p in payload.points],
+            "ages": [p.age_ms for p in payload.points],
+        },
+    )
+    stored = cur.rowcount
+    log.info("driver_trace_batch trip_id=%s received=%s stored=%s", trip_id, len(payload.points), stored)
+    return {"trip_id": trip_id, "stored": stored}
 
 
 @router.get("/driver/trips/{trip_id}/messages")
