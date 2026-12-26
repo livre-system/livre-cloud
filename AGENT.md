@@ -789,3 +789,8 @@ Cuando el dueño pregunte "¿cuándo hicimos un backup?", la respuesta está ac�
 - Pasajeros y conductores se nombran **solo por el primer nombre** (Livi, WhatsApp, tarjetas, mapa, panel de viajes). El apellido se conserva en la base.
 - `app/core/names.py` es el único lugar que lo decide: `first_name()` (vacío si solo se conoce un apellido), `display_name()` (para pantallas) y `split_name()` (para guardar). Reconoce registros invertidos ("PEREZ EZEQUIEL"). No usar `split()[0]`. Si falta un nombre o apellido, agregarlo a las listas de ese archivo.
 - Si de un contacto de WhatsApp solo hay apellido, Livi saluda sin nombre; cuando la persona dice cómo se llama, se guarda como nombre y el apellido pasa a su campo.
+
+## Recorrido sin internet
+
+- `POST /mobility/driver/trips/{id}/trace` recibe los puntos GPS que el teléfono guardó mientras no había internet. Manda la antigüedad de cada punto (`age_ms`), no la hora, porque el reloj del teléfono puede estar mal. Reenviar el mismo lote no duplica; en un viaje terminado sólo entran puntos anteriores al final.
+- La app del conductor anota cada punto antes de mandarlo (`js/trace-queue.js`) y lo borra cuando el servidor lo confirma. Falta lo mismo en la parte nativa (`LocationService.java`): con la app en segundo plano y sin internet, esos puntos todavía se pierden. Necesita una APK nueva.

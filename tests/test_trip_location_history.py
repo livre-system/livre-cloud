@@ -110,3 +110,15 @@ def test_location_history_is_not_recorded_for_unaccepted_trip(monkeypatch):
     )
     history_call = next(call for call in cur.calls if "livre_trip_location_history" in call[0])
     assert "status IN ('assigned', 'arriving', 'in_progress')" in history_call[0]
+
+
+def test_trace_batch_rejects_trip_of_another_driver():
+    from app.mobility.router import driver_upload_trip_trace
+    from app.mobility.schemas import TraceBatch
+
+    batch = TraceBatch(device_id="device-a", points=[{"latitude": -38.7, "longitude": -62.2, "age_ms": 1000}])
+    cur = FakeCursor([session_row()])  # sesión válida, pero el viaje no es suyo
+    with pytest.raises(HTTPException) as error:
+        driver_upload_trip_trace(42, batch, cur, user())
+    assert error.value.status_code == 404
+    assert not any("INSERT" in query for query, _ in cur.calls)
