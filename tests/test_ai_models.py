@@ -1,4 +1,4 @@
-"""Orden de proveedores (OpenAI, Gemini, Groq) y modelo de los agentes de voz."""
+"""Orden de proveedores (OpenAI, Groq, Gemini) y modelo de los agentes de voz."""
 import copy
 
 import httpx
@@ -36,7 +36,7 @@ def keys(monkeypatch):
 
 
 @pytest.mark.parametrize("fail,tried", [
-    ((), ["openai"]), (("openai",), ["openai", "gemini"]), (("openai", "gemini"), ["openai", "gemini", "groq"]),
+    ((), ["openai"]), (("openai",), ["openai", "groq"]), (("openai", "groq"), ["openai", "groq", "gemini"]),
 ])
 @pytest.mark.parametrize("asked", ["gemini", "auto", "openai"])
 def test_order_of_providers(monkeypatch, keys, asked, fail, tried):
@@ -88,6 +88,22 @@ def test_gemini_key_never_in_errors(monkeypatch, keys):
     with pytest.raises(RuntimeError) as error:
         gemini.generate_with_tools("s", [], [], None)
     assert "clave-secreta" not in str(error.value)
+
+
+def test_groq_accepts_missing_optional_data(monkeypatch):
+    call = {"id": "c", "function": {"name": "ver", "arguments": '{"id": 5, "chofer": null}'}}
+    answers = [{"content": None, "tool_calls": [call]}, {"content": "Listo"}]
+    sent, ran = [], []
+
+    def post(url, headers, json, timeout):  # noqa: A002
+        sent.append(json)
+        return httpx.Response(200, json={"choices": [{"message": answers[len(sent) - 1]}]})
+    monkeypatch.setattr(tools_loop.httpx, "post", post)
+    specs = [{"name": "ver", "description": "d", "parameters": {"type": "OBJECT", "required": ["id"], "properties": {"id": {"type": "INTEGER"}, "chofer": {"type": "STRING"}}}}]
+    tools_loop.run_openai_compatible("u", "k", "m", "s", [], specs, lambda n, a: ran.append(a) or "ok")
+    props = sent[0]["tools"][0]["function"]["parameters"]["properties"]
+    assert props == {"id": {"type": "integer"}, "chofer": {"type": ["string", "null"]}} and ran == [{"id": 5}]
+    assert specs[0]["parameters"]["properties"]["chofer"] == {"type": "STRING"}
 
 
 class _Client:

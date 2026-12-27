@@ -1,7 +1,9 @@
-"""Orden de proveedores del servidor: OpenAI (pago) y, si falla, los gratis de mayor a menor cupo diario.
+"""Orden de proveedores del servidor: OpenAI (pago) y, si falla, los gratis.
 
-Gemini va antes que Groq: en el plan gratis Groq acepta muy pocos tokens por minuto para el
-prompt del panel. DeepSeek no tiene plan gratis permanente ni clave cargada.
+Groq va primero entre los gratis y con dos modelos, porque su cupo es por modelo y uno solo
+alcanza para cerca de una consulta del panel por minuto. Gemini queda último: al 27/12/2026
+rechaza con HTTP 402 (cuenta sin saldo); si se reactiva, vuelve a servir solo.
+DeepSeek no tiene plan gratis permanente ni clave cargada.
 """
 import os
 from typing import Iterator
@@ -11,15 +13,15 @@ from app.llm.provider import LLMProvider
 OPENAI_MODEL = os.getenv("LIVI_OPENAI_MODEL", "gpt-6-luna")
 GEMINI_MODEL = os.getenv("LLM_MODEL", "gemini-3.1-flash-lite")
 # Groq retiró llama-3.3-70b-versatile del plan gratis en agosto de 2026.
-GROQ_TOOL_MODEL = "openai/gpt-oss-120b"
+GROQ_TOOL_MODELS = ("openai/gpt-oss-120b", "openai/gpt-oss-20b")
 
 
 def configured() -> list[tuple[str, str, bool]]:
     from app.llm.gemini import _load_api_keys
     return [
         ("openai", OPENAI_MODEL, bool(os.getenv("OPENAI_API_KEY"))),
+        *[("groq", model, bool(os.getenv("GROQ_API_KEY"))) for model in GROQ_TOOL_MODELS],
         ("gemini", GEMINI_MODEL, bool(_load_api_keys())),
-        ("groq", GROQ_TOOL_MODEL, bool(os.getenv("GROQ_API_KEY"))),
     ]
 
 
@@ -55,7 +57,7 @@ class ChainProvider(LLMProvider):
     """Prueba cada proveedor en orden y pasa al siguiente si falla."""
 
     def _names(self) -> list[str]:
-        return [name for name, _, ready in configured() if ready]
+        return list(dict.fromkeys(name for name, _, ready in configured() if ready))
 
     def generate(self, messages: list[dict]) -> str:
         last_error = None
