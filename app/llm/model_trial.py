@@ -19,9 +19,10 @@ def run_trial() -> None:
     specs = TOOL_SPECS + TRIP_TOOL_SPECS + EDIT_TOOL_SPECS
     prompt = _build_system_prompt("prueba-modelo", "", None, with_lookup=False)
     print(f">>> [PRUEBA] prompt_chars={len(prompt)}", flush=True)
-    for name, model in (("openai", "gpt-6-luna"), ("gemini", "gemini-3.1-flash-lite"), ("groq", "openai/gpt-oss-120b")):
+    for name, model in (("groq", "openai/gpt-oss-120b"), ("groq", "openai/gpt-oss-20b")):
         good, took, notes = 0, [], []
-        for question, expected in CASES:
+        for question, expected in CASES[:3]:
+            time.sleep(12)
             started = time.time()
             try:
                 _, used = run_tools(name, model, prompt, [{"role": "user", "content": question}], specs, lambda n, a: "Hecho: resultado de prueba.")
@@ -30,6 +31,6 @@ def run_trial() -> None:
                 else:
                     notes.append(f"{sorted(expected)[0]}->{used}")
             except Exception as exc:  # noqa: BLE001
-                notes.append(f"{sorted(expected)[0]}: {str(exc)[:160]}")
+                notes.append(f"{sorted(expected)[0]}: {str(exc)[:400]}")
             took.append(int((time.time() - started) * 1000))
-        print(f">>> [PRUEBA] {model} bien={good}/{len(CASES)} ms_promedio={sum(took) // len(took)} max={max(took)} notas={notes}", flush=True)
+        print(f">>> [PRUEBA] {model} bien={good}/3 ms_promedio={sum(took) // len(took)} max={max(took)} notas={notes}", flush=True)

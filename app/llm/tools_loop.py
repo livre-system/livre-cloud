@@ -21,6 +21,18 @@ def _to_openai_schema(node):
     return node
 
 
+def _allow_nulls(tools: list[dict]) -> list[dict]:
+    """Groq rechaza la llamada entera si el modelo manda null en un dato opcional."""
+    for tool in tools:
+        schema = tool["function"]["parameters"]
+        for name, prop in (schema.get("properties") or {}).items():
+            if name not in (schema.get("required") or []) and isinstance(prop.get("type"), str):
+                prop["type"] = [prop["type"], "null"]
+                if "enum" in prop:
+                    prop["enum"] = [*prop["enum"], None]
+    return tools
+
+
 def to_openai_tools(specs: list[dict]) -> list[dict]:
     return [
         {
@@ -49,7 +61,7 @@ def run_openai_compatible(
     """Devuelve (respuesta, nombres de herramientas usadas)."""
     convo = [{"role": "system", "content": system_prompt}]
     convo += [{"role": m["role"], "content": m["content"]} for m in messages if m["role"] in ("user", "assistant")]
-    tools = to_openai_tools(specs)
+    tools = _allow_nulls(to_openai_tools(specs))
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
     used: list[str] = []
     for _ in range(max_steps):
@@ -68,6 +80,7 @@ def run_openai_compatible(
                 args = json.loads(call["function"].get("arguments") or "{}")
             except json.JSONDecodeError:
                 args = {}
+            args = {k: v for k, v in args.items() if v is not None}
             used.append(name)
             try:
                 result = executor(name, args)
