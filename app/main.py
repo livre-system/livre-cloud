@@ -106,6 +106,14 @@ async def lifespan(app: FastAPI):
         patch_passenger_agent()
     except Exception as exc:  # noqa: BLE001
         print(f">>> [AGENT RULES] import/err: {type(exc).__name__}", flush=True)
+    try:
+        import threading
+        from app.llm.health import start_check
+        start_check()
+        from app.llm.model_trial import run_trial
+        threading.Thread(target=run_trial, daemon=True).start()
+    except Exception as exc:  # noqa: BLE001
+        print(f">>> [IA SALUD] error: {type(exc).__name__}", flush=True)
     outbox_task = None
     if os.getenv("OUTBOX_WORKER_ENABLED", "true").lower() == "true":
         outbox_task = asyncio.create_task(_outbox_loop())

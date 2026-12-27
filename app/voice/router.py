@@ -15,7 +15,6 @@ from twilio.twiml.voice_response import VoiceResponse, Gather
 from openai import AsyncOpenAI
 
 from app.core.config import TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_PHONE_NUMBER
-from app.llm.groq import GroqProvider
 from app.llm.factory import get_llm_provider
 from app.context.provider import get_livre_sources
 from app.compiler.base_compiler import compile_base_context
@@ -109,21 +108,15 @@ def _build_voice_system_prompt() -> str:
 
 
 # ---------------------------------------------------------------------------
-# Generación con Groq (rápido) + fallback GPT
+# Generación con la cadena de app/llm/chain.py
 # ---------------------------------------------------------------------------
 
 def _generate_reply_sync(messages: list[dict]) -> str:
     try:
-        groq = GroqProvider()
-        return groq.generate(messages)
+        return get_llm_provider().generate(messages)
     except Exception as e:
-        logger.warning(f"Groq falló, usando GPT-4o: {e}")
-        try:
-            llm = get_llm_provider()
-            return llm.generate(messages)
-        except Exception as e2:
-            logger.error(f"GPT también falló: {e2}")
-            return "Hubo un problema. ¿Podés repetir?"
+        logger.error(f"Ningún modelo respondió: {e}")
+        return "Hubo un problema. ¿Podés repetir?"
 
 
 async def _generate_reply(transcript: str, chat_id: str) -> str:

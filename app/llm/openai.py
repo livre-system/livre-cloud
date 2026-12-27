@@ -4,10 +4,10 @@ from typing import Iterator
 
 import httpx
 
+from app.llm.chain import OPENAI_MODEL
 from app.llm.provider import LLMProvider
 
 OPENAI_API_URL = "https://api.openai.com/v1/chat/completions"
-DEFAULT_MODEL = "gpt-4.1-mini"
 
 
 class OpenAIProvider(LLMProvider):
@@ -15,7 +15,7 @@ class OpenAIProvider(LLMProvider):
 
     def __init__(self):
         self.api_key = os.getenv("OPENAI_API_KEY")
-        self.model = os.getenv("OPENAI_MODEL", DEFAULT_MODEL)
+        self.model = OPENAI_MODEL
         if not self.api_key:
             raise RuntimeError("No hay OPENAI_API_KEY definida en las variables de entorno")
 

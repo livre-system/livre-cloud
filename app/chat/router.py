@@ -1356,7 +1356,7 @@ def _confirm_pending(query: str, user_id: str, chat_id: str | None) -> str | Non
 
 
 def _run_tool_chain(system_prompt: str, chat_messages: list[dict], user_id: str | None = None, chat_id: str | None = None) -> str:
-    """Orden: OpenAI (pago, principal) -> Groq (respaldo)."""
+    """El orden de proveedores está en app/llm/chain.py."""
     import time
     from app.chat.admin_lookup import TOOL_SPECS, execute_tool
     from app.llm import call_log
@@ -1376,24 +1376,15 @@ def _run_tool_chain(system_prompt: str, chat_messages: list[dict], user_id: str 
             from app.chat.admin_lookup import set_driver_availability
             return set_driver_availability(str(args.get("chofer", "")), str(args.get("estado", "")))
         return execute_tool(name, args)
-    from app.llm.tools_loop import run_openai_compatible
+    from app.llm.chain import configured, run_tools
 
-    chain = []
-    if os.getenv("OPENAI_API_KEY"):
-        chain.append(("openai", os.getenv("OPENAI_MODEL", "gpt-4.1-mini"), lambda m: run_openai_compatible(
-            "https://api.openai.com/v1/chat/completions", os.getenv("OPENAI_API_KEY"), m,
-            system_prompt, chat_messages, specs, execute)))
-    if os.getenv("GROQ_API_KEY"):
-        chain.append(("groq", os.getenv("GROQ_TOOL_MODEL", "llama-3.3-70b-versatile"), lambda m: run_openai_compatible(
-            "https://api.groq.com/openai/v1/chat/completions", os.getenv("GROQ_API_KEY"), m,
-            system_prompt, chat_messages, specs, execute)))
-
-    print(f">>> [LLM] cadena={[name for name, _, _ in chain] or 'VACIA'}", flush=True)
+    chain = [(name, model) for name, model, ready in configured() if ready]
+    print(f">>> [LLM] cadena={[name for name, _ in chain] or 'VACIA'}", flush=True)
     last_error = None
-    for name, model, run in chain:
+    for name, model in chain:
         started = time.time()
         try:
-            reply, used = run(model)
+            reply, used = run_tools(name, model, system_prompt, chat_messages, specs, execute)
             call_log.record(name, model, used, int((time.time() - started) * 1000), True)
             return reply
         except Exception as exc:  # noqa: BLE001
@@ -1444,7 +1435,7 @@ def _build_system_prompt(user_id: str, query: str = "", chat_id: str | None = No
 
 def _is_quota_error(e: Exception) -> bool:
     msg = str(e)
-    return "429" in msg or "503" in msg or "fallaron" in msg or msg.startswith("OpenAI")
+    return "429" in msg or "503" in msg or "fallaron" in msg
 
 
 def _get_fallback_provider(provider_name: str):
@@ -1565,11 +1556,9 @@ def delete_chat(chat_id: str, user: dict = Depends(require_auth)):
 def livi_llm_status(limit: int = 20, user: dict = Depends(require_auth)):
     """Qué proveedores están configurados y qué modelo respondió las últimas consultas. Sin secretos."""
     from app.llm import call_log
+    from app.llm.chain import configured
     return {
-        "chain": [
-            {"provider": "openai", "configured": bool(os.getenv("OPENAI_API_KEY")), "model": os.getenv("OPENAI_MODEL", "gpt-4.1-mini")},
-            {"provider": "groq", "configured": bool(os.getenv("GROQ_API_KEY")), "model": os.getenv("GROQ_TOOL_MODEL", "llama-3.3-70b-versatile")},
-        ],
+        "chain": [{"provider": name, "configured": ready, "model": model} for name, model, ready in configured()],
         "recent_calls": call_log.recent(max(1, min(limit, 50))),
     }
 
