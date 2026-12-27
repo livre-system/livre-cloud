@@ -797,6 +797,8 @@ Cuando el dueño pregunte "¿cuándo hicimos un backup?", la respuesta está ac�
 
 ## Modelos de IA
 
-- **WhatsApp:** `gpt-6-luna`, esfuerzo `low` (`app/voice/whatsapp_prompt.py`). `gpt-4.1-mini` se descartó: registraba el viaje sin confirmar.
-- **Voz en app de pasajeros y app del conductor:** `deepseek-v41-flash` (`app/voice/agent_models.py`), el mismo que el agente del dashboard. Se aplican en cada inicio: lo que se cambie a mano en ElevenLabs se pierde.
-- **Servidor (chat del dashboard y respaldos):** OpenAI y, si falla, Groq. Gemini ya no se usa; quien pida `gemini` recibe OpenAI (`app/llm/factory.py`). Sólo queda en `gemini_live.py`, que no está en uso.
+- **Todo usa `gpt-6-luna`, esfuerzo `low`.** WhatsApp: `app/voice/whatsapp_prompt.py`. Voz de pasajeros, conductor y panel: `app/voice/agent_models.py`. Chat del panel: `app/llm/chain.py` (API Responses).
+- Los agentes se aplican en cada inicio: lo que se cambie a mano en ElevenLabs se pierde. ElevenLabs cobra el modelo por minuto; la clave de OpenAI sólo la usa el servidor.
+- **Respaldos del servidor**, por cupo gratis: Gemini y después Groq (`openai/gpt-oss-120b`).
+- Al iniciar, `[IA SALUD]` en el log prueba cada proveedor. `gpt-4.1-mini` se descartó en WhatsApp: registraba sin confirmar.
+- La transcripción de audios sigue en Groq (Whisper).

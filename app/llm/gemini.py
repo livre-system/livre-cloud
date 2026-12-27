@@ -59,7 +59,7 @@ class GeminiProvider(LLMProvider):
                 data = response.json()
                 return data["candidates"][0]["content"]["parts"][0]["text"]
             except httpx.HTTPStatusError as e:
-                last_error = str(e)
+                last_error = f"HTTP {e.response.status_code}"
                 continue
 
         raise RuntimeError(f"Todas las claves fallaron. Último error: {last_error}")
@@ -89,7 +89,7 @@ class GeminiProvider(LLMProvider):
                             continue
                 return  # éxito, salir del loop de keys
             except httpx.HTTPStatusError as e:
-                last_error = str(e)
+                last_error = f"HTTP {e.response.status_code}"
                 continue
 
         raise RuntimeError(f"Todas las claves fallaron. Último error: {last_error}")
@@ -110,7 +110,7 @@ def _post_with_key_rotation(model: str, body: dict, keys: list[str]) -> dict:
             response.raise_for_status()
             return response.json()
         except httpx.HTTPStatusError as e:
-            last_error = str(e)
+            last_error = f"HTTP {e.response.status_code}"
             continue
     raise RuntimeError(f"Todas las claves fallaron. Último error: {last_error}")
 

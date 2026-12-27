@@ -427,17 +427,9 @@ def synthesize(body: SynthesizeRequest, user: dict = Depends(require_auth)):
 
 
 def _generate_voice_reply(messages: list) -> str:
-    """Misma cadena de respaldo que el chat de texto: openai y luego groq."""
+    """Misma cadena de respaldo que el chat de texto (app/llm/chain.py)."""
     from app.llm.factory import get_llm_provider
-    last_error = None
-    for name, key_env in (("openai", "OPENAI_API_KEY"), ("groq", "GROQ_API_KEY")):
-        if not os.getenv(key_env):
-            continue
-        try:
-            return get_llm_provider(name).generate(messages)
-        except Exception as exc:  # noqa: BLE001
-            last_error = exc
-    raise RuntimeError(f"Ningún proveedor respondió: {last_error}")
+    return get_llm_provider().generate(messages)
 
 
 @router.post("/voice")
