@@ -56,6 +56,11 @@ async def lifespan(app: FastAPI):
     ensure_tables()
     await patch_agent_voice()
     try:
+        from app.maintenance.street_test_trips import exclude_street_test_trips
+        exclude_street_test_trips()
+    except Exception as exc:  # noqa: BLE001
+        print(f">>> [PRUEBAS CALLE] error: {type(exc).__name__}", flush=True)
+    try:
         from app.maintenance.demo_accounts import ensure_demo_accounts
         ensure_demo_accounts()
     except Exception as exc:  # noqa: BLE001
