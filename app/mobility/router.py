@@ -52,6 +52,7 @@ from app.mobility.schemas import (
     TripRequestResponse,
 )
 from app.mobility.status import can_transition, is_terminal
+from app.mobility import street_trips
 from app.voice.elevenlabs_trip import _save_trip, send_driver_message_to_passenger, send_tracking_message, store_route_distance
 
 
@@ -514,6 +515,8 @@ def update_trip_status(
             status_code=409,
             detail=f"Transición de viaje inválida: {trip['status']} -> {payload.status}",
         )
+    if payload.status == "completed" and trip.get("source") == street_trips.SOURCE:
+        street_trips.close_street_trip(cur, trip_id, user["id"])
     cur.execute(
         """
         UPDATE livi_trips
@@ -822,7 +825,7 @@ def _driver_trip_or_404(cur, trip_id: int, user: dict, include_terminal: bool = 
                END) AS service_type_name,
                t.fare AS fare,
                t.original_fare, t.discount_percentage, t.discount_amount,
-               t.final_fare, t.fare_source, t.whatsapp_user,
+               t.final_fare, t.fare_source, t.whatsapp_user, t.source,
                -- El nombre del viaje manda: es quien espera el auto. El contacto dueño del
                -- teléfono (contact_name) puede ser otra persona que pidió el viaje.
                COALESCE(
@@ -919,6 +922,8 @@ def _driver_trip(trip) -> DriverTrip:
         passenger_name=_passenger_first_name(trip.get("passenger_name")),
         passenger_phone=trip.get("whatsapp_phone"),
         requested_by_name=_requested_by(trip),
+        is_street=trip.get("source") == street_trips.SOURCE,
+        meter=trip.get("meter"),
     )
 
 
@@ -1185,7 +1190,7 @@ def driver_trips(cur=Depends(get_cursor_dep), user: dict = Depends(require_drive
                END) AS service_type_name,
                t.fare AS fare,
                t.original_fare, t.discount_percentage, t.discount_amount,
-               t.final_fare, t.fare_source, t.whatsapp_user, t.route_distance_km,
+               t.final_fare, t.fare_source, t.whatsapp_user, t.route_distance_km, t.source,
                -- El nombre del viaje manda: es quien espera el auto. El contacto dueño del
                -- teléfono (contact_name) puede ser otra persona que pidió el viaje.
                COALESCE(
@@ -1257,6 +1262,10 @@ def driver_trips(cur=Depends(get_cursor_dep), user: dict = Depends(require_drive
     rows = [dict(row) for row in cur.fetchall()]
     # Viajes viejos sin coordenadas: se geocodifican una vez y se guardan.
     for row in rows:
+        if row.get("source") == street_trips.SOURCE:
+            if row["status"] == "in_progress":
+                row["meter"] = street_trips.meter(cur, row["id"])
+            continue
         if row.get("origen_latitude") is not None and row.get("destino_latitude") is not None:
             continue
         try:
@@ -1275,7 +1284,7 @@ def driver_trips(cur=Depends(get_cursor_dep), user: dict = Depends(require_drive
             continue
     # Distancia por calle: si el viaje no la tiene (viajes anteriores), se calcula y se guarda.
     for row in rows[:10]:
-        if row.get("route_distance_km") is not None:
+        if row.get("route_distance_km") is not None or row.get("source") == street_trips.SOURCE:
             continue
         if row.get("origen_latitude") is None or row.get("destino_latitude") is None:
             continue
@@ -1758,7 +1767,7 @@ def _handie_trip(cur, session_id: str, driver_id) -> dict | None:
     abierta (manos libres) y aceptar otro viaje después.
     """
     cur.execute(
-        """SELECT t.id AS trip_id, t.status, t.scheduled_at
+        """SELECT t.id AS trip_id, t.status, t.scheduled_at, t.source
            FROM livre_handie_sessions s
            JOIN livi_trips t ON t.assigned_driver_user_id = s.driver_user_id
            WHERE s.id = %s AND s.driver_user_id = %s AND s.status = 'open'
@@ -1771,11 +1780,21 @@ def _handie_trip(cur, session_id: str, driver_id) -> dict | None:
     return cur.fetchone()
 
 
+def _reject_street_handover(session: dict | None) -> None:
+    """Un viaje de la calle no tiene destino cargado: otro conductor no sabría adónde ir ni cuánto cobrar."""
+    if session and session.get("source") == street_trips.SOURCE:
+        raise HTTPException(
+            status_code=409,
+            detail="El viaje de la calle no se puede pasar a otro conductor. Finalizalo acá y cobrá lo recorrido.",
+        )
+
+
 @router.post("/driver/handie/{session_id}/incident")
 def handie_incident(session_id: str, payload: HandieIncidentRequest, cur=Depends(get_cursor_dep), user: dict = Depends(require_driver)):
     if not payload.confirmed:
         raise HTTPException(status_code=422, detail="El incidente requiere confirmación explícita")
     session = _handie_trip(cur, session_id, user["id"])
+    _reject_street_handover(session)
     if not session or session["trip_id"] is None:
         raise HTTPException(status_code=409, detail="No hay viaje asociado a esta sesión")
     if session["status"] != "in_progress":
@@ -1799,6 +1818,7 @@ def handie_reassign_trip(
     if not payload.confirmed:
         raise HTTPException(status_code=422, detail="La reasignación requiere confirmación explícita")
     session = _handie_trip(cur, session_id, user["id"])
+    _reject_street_handover(session)
     if not session or session["trip_id"] is None:
         raise HTTPException(status_code=409, detail="El handie no tiene un viaje activo")
     if session["status"] not in {"assigned", "arriving", "in_progress"}:
@@ -2094,7 +2114,10 @@ def driver_update_status(
         raise HTTPException(status_code=409, detail="El viaje ya no permite esa transición")
     if payload.status == "conflict" and not payload.reason:
         raise HTTPException(status_code=422, detail="Indicá el motivo del conflicto")
-    if previous_status != "assigned" or payload.status != "arriving":
+    if payload.status == "completed" and trip.get("source") == street_trips.SOURCE:
+        # También si se finaliza por otro camino: nunca queda un viaje de la calle sin precio.
+        street_trips.close_street_trip(cur, trip_id, user["id"])
+    elif previous_status != "assigned" or payload.status != "arriving":
         cur.execute(
             """
             UPDATE livi_trips

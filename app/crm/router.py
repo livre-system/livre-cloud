@@ -639,7 +639,8 @@ def _local_trip_page(
         f"""SELECT id, origen, destino, whatsapp_user, status,
                    assigned_driver_user_id, tracking_driver_name,
                    tracking_plate, tracking_vehicle_model, tracking_vehicle_color,
-                   service_type_id, service_type_name, scheduled_at,
+                   service_type_id, service_type_name, scheduled_at, source,
+                   original_fare, route_distance_km,
                    payment_status, payment_method, payment_provider, paid_at, payment_reference,
                    created_at, updated_at
             FROM livi_trips{where}
@@ -1507,7 +1508,7 @@ def _travel_history_page(
     cur.execute(
         f"""SELECT t.id, t.created_at, t.updated_at, t.origen, t.destino, t.whatsapp_user,
                    t.status, t.assigned_driver_user_id, COALESCE(u.name, u.username) AS tracking_driver_name,
-                   t.tracking_plate, t.tracking_vehicle_model, t.service_type_id, t.service_type_name,
+                   t.tracking_plate, t.tracking_vehicle_model, t.service_type_id, t.service_type_name, t.source, t.route_distance_km,
                    COALESCE(t.original_fare, t.fare) AS gross_amount,
                    CASE WHEN t.status = 'completed' AND t.service_type_id = '1'
                         THEN ROUND(COALESCE(t.original_fare, t.fare) * 0.15, 2) ELSE 0 END AS commission_amount,
