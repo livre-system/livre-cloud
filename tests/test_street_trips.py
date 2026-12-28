@@ -59,3 +59,26 @@ def test_corte_de_internet_se_mide_por_calle():
 def test_precio_con_tarifa():
     assert st.fare_for(3.0, {"price_per_km": 1610, "fixed_cost": 2153.1}) == 6983
     assert st.fare_for(0, {"price_per_km": 1610, "fixed_cost": 2153.1}) == 2153
+
+
+def test_por_calle_reemplaza_las_curvas_cortadas():
+    path = straight(300)
+    assert st.path_km(path, None, lambda chunk: st._path_meters(chunk) * 1.05) == pytest.approx(3.15, abs=0.05)
+
+
+def test_calle_mal_reconocida_no_cambia_el_precio():
+    path = straight(300)
+    for bad in (None, 10, 99999):
+        assert st.path_km(path, None, lambda chunk: bad) == pytest.approx(3.0, abs=0.05)
+
+
+def test_segundo_plano_no_usa_linea_recta():
+    path = straight(600, step=30)
+    calls = []
+
+    def street(a, b):
+        calls.append(1)
+        return st.meters(a, b) / 1000 * 1.3
+
+    assert st.path_km(path, street, lambda chunk: None) == pytest.approx(7.8, abs=0.1)
+    assert len(calls) == 20

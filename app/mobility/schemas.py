@@ -178,6 +178,7 @@ class DriverHistoryItem(BaseModel):
     destino_latitude: float | None = None
     destino_longitude: float | None = None
     route_distance_km: float | None = None
+    is_street: bool = False
 
 
 class DriverHistoryResponse(BaseModel):
@@ -185,6 +186,8 @@ class DriverHistoryResponse(BaseModel):
     total_revenue: float | None = None
     driver_revenue: float | None = None
     commission: float | None = None
+    street_trips: int = 0
+    street_revenue: float = 0
     items: list[DriverHistoryItem]
 
 
@@ -200,6 +203,7 @@ class DriverShiftClosure(BaseModel):
     total_revenue: float | None = None
     driver_revenue: float | None = None
     commission: float | None = None
+    street_trips: int = 0
     created_at: datetime | None = None
 
 

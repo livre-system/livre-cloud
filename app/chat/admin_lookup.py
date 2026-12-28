@@ -435,7 +435,7 @@ def active_trips(query: str = "") -> str:
                 where = " AND ".join([f"({_ai('t.tracking_driver_name')} LIKE %s)"] * len(words))
                 cur.execute(
                     f"""
-                    SELECT t.id, t.status, t.origen, t.destino, t.tracking_driver_name, t.tracking_plate
+                    SELECT t.id, t.status, t.origen, t.destino, t.tracking_driver_name, t.tracking_plate, t.source, t.route_distance_km
                       FROM livi_trips t
                      WHERE t.status NOT IN ('completed', 'cancelled') AND {where}
                      ORDER BY t.updated_at DESC NULLS LAST LIMIT 10
@@ -445,7 +445,7 @@ def active_trips(query: str = "") -> str:
             else:
                 cur.execute(
                     """
-                    SELECT t.id, t.status, t.origen, t.destino, t.tracking_driver_name, t.tracking_plate
+                    SELECT t.id, t.status, t.origen, t.destino, t.tracking_driver_name, t.tracking_plate, t.source, t.route_distance_km
                       FROM livi_trips t
                      WHERE t.status NOT IN ('completed', 'cancelled')
                      ORDER BY t.updated_at DESC NULLS LAST LIMIT 10
@@ -456,7 +456,7 @@ def active_trips(query: str = "") -> str:
             return "No hay viajes activos que coincidan."
         lines = [
             f"- Viaje {r['id']}: {r['status']}; {r.get('origen') or '?'} → {r.get('destino') or '?'}; "
-            f"chofer {r.get('tracking_driver_name') or 'sin asignar'}, patente {r.get('tracking_plate') or 'sin dato'}."
+            f"chofer {r.get('tracking_driver_name') or 'sin asignar'}, patente {r.get('tracking_plate') or 'sin dato'}{_street_note(r)}."
             for r in rows
         ]
         return "Viajes activos:\n" + "\n".join(lines)
@@ -503,6 +503,7 @@ def trip_detail(trip_id: int) -> str:
                 """
                 SELECT t.id, t.status, t.origen, t.destino, t.updated_at, t.created_at,
                        t.assigned_driver_user_id, t.tracking_driver_name, t.tracking_plate,
+                       t.source, t.route_distance_km, t.original_fare,
                        u.name AS assigned_driver_name
                   FROM livi_trips t
                   LEFT JOIN livre_users u ON u.id = t.assigned_driver_user_id
@@ -532,6 +533,9 @@ def trip_detail(trip_id: int) -> str:
             f"Chofer asignado: {driver}" + (f", patente {t['tracking_plate']}" if t.get("tracking_plate") else "") + ".",
             f"Última actualización: {t['updated_at'].isoformat() if t.get('updated_at') else 'sin dato'}.",
         ]
+        if t.get("source") == "street":
+            lines.insert(1, "Viaje de la calle: el chofer levantó al pasajero sin pedido previo"
+                         + (f"; {t['route_distance_km']} km, ARS {t['original_fare']}." if t.get("original_fare") is not None else "."))
         if events:
             lines.append("Historial reciente:")
             for e in events:
@@ -581,6 +585,14 @@ _STATE_LABEL = {"searching": "para asignar", "pending": "para asignar", "assigne
                 "cancelled": "cancelado", "completed": "finalizado"}
 
 
+def _street_note(trip: dict) -> str:
+    """Aclara que el viaje lo levantó el chofer en la calle, sin pedido previo."""
+    if trip.get("source") != "street":
+        return ""
+    km = f", {trip['route_distance_km']} km recorridos" if trip.get("route_distance_km") is not None else ""
+    return f"; VIAJE DE LA CALLE{km}"
+
+
 def list_trips(estado: str = "", desde: str = "", hasta: str = "", limite: int = 15) -> str:
     estado = _norm(estado or "").strip()
     statuses = _STATE_MAP.get(estado)
@@ -605,7 +617,7 @@ def list_trips(estado: str = "", desde: str = "", hasta: str = "", limite: int =
             counts = cur.fetchall()
             cur.execute(
                 f"""SELECT t.id, t.status, t.origen, t.destino, t.created_at, t.scheduled_at, t.final_fare,
-                           t.service_type_name, COALESCE(u.name, t.tracking_driver_name) AS driver
+                           t.service_type_name, t.source, t.route_distance_km, COALESCE(u.name, t.tracking_driver_name) AS driver
                       FROM livi_trips t LEFT JOIN livre_users u ON u.id = t.assigned_driver_user_id
                      WHERE {' AND '.join(where)} ORDER BY t.created_at DESC LIMIT %s""",
                 params + [max(1, min(int(limite or 15), 40))],
@@ -618,7 +630,7 @@ def list_trips(estado: str = "", desde: str = "", hasta: str = "", limite: int =
         for r in rows:
             when = r["created_at"].strftime("%d/%m %H:%M") if r.get("created_at") else ""
             lines.append(f"- #{r['id']} {when} {_STATE_LABEL.get(r['status'], r['status'])}: {r.get('origen') or '?'} → {r.get('destino') or '?'}"
-                         f"; {r.get('service_type_name') or ''} ARS {r.get('final_fare') or '-'}; chofer {r.get('driver') or 'sin asignar'}")
+                         f"; {r.get('service_type_name') or ''} ARS {r.get('final_fare') or '-'}; chofer {r.get('driver') or 'sin asignar'}{_street_note(r)}")
         return "\n".join(lines)
     except Exception as exc:  # noqa: BLE001
         print(f">>> ADMIN LOOKUP list trips error: {exc}", flush=True)
@@ -648,10 +660,11 @@ def operations_summary() -> str:
               FROM livre_driver_accounts""")
             d = cur.fetchone()
             wa, crm = _source_clause()
-            cur.execute(f"""SELECT COUNT(*) FILTER (WHERE {wa}) AS wa24, COUNT(*) FILTER (WHERE {crm}) AS crm24
+            cur.execute(f"""SELECT COUNT(*) FILTER (WHERE {wa}) AS wa24, COUNT(*) FILTER (WHERE {crm}) AS crm24,
+                                     COUNT(*) FILTER (WHERE t.source = 'street') AS st24
                               FROM livi_trips t WHERE t.created_at >= now() - interval '24 hours'""")
             ch = cur.fetchone()
-        return (f"Canales últimas 24 h: WhatsApp {ch['wa24']}, CRM/web {ch['crm24']}. "
+        return (f"Canales últimas 24 h: WhatsApp {ch['wa24']}, CRM/web {ch['crm24']}, viajes de la calle {ch['st24']}. "
                 f"Últimas 24 h: {t['t24']} viajes ({t['c24']} finalizados, {t['x24']} cancelados). "
                 f"Últimos 15 días: {t['t15']} viajes, {t['c15']} finalizados, facturado ARS {t['f15']}. "
                 f"Ahora: {t['open_unassigned']} para asignar, {t['running']} en curso, {t['scheduled']} programados, {t['conflict']} en conflicto. "

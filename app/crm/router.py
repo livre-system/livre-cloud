@@ -153,6 +153,9 @@ def _trip_timeline_payload(trip: dict, events: list[dict]) -> dict:
             "origin": trip.get("origen"),
             "destination": trip.get("destino"),
             "status": trip.get("status"),
+            "source": trip.get("source"),
+            "route_distance_km": trip.get("route_distance_km"),
+            "fare": trip.get("original_fare") if trip.get("original_fare") is not None else trip.get("fare"),
             "passenger_name": trip.get("passenger_name"),
             "passenger_phone": trip.get("whatsapp_user"),
             "assigned_driver_user_id": trip.get("assigned_driver_user_id"),
@@ -185,7 +188,8 @@ def trip_timeline(
     """Reconstruye el recorrido operativo de un viaje para diagnóstico CRM."""
     cur.execute(
         """SELECT id, origen, destino, status, passenger_name, whatsapp_user,
-                  assigned_driver_user_id, created_at, updated_at, conflict_reason
+                  assigned_driver_user_id, created_at, updated_at, conflict_reason,
+                  source, route_distance_km, original_fare, fare
              FROM livi_trips WHERE id = %s""",
         (trip_id,),
     )
@@ -549,9 +553,9 @@ def _local_trip_page(
     filters = []
     params = []
     if q.strip():
-        filters.append("(origen ILIKE %s OR destino ILIKE %s OR whatsapp_user ILIKE %s)")
+        filters.append("(origen ILIKE %s OR destino ILIKE %s OR whatsapp_user ILIKE %s OR (source = 'street' AND 'viaje de la calle' ILIKE %s))")
         term = "%" + q.strip() + "%"
-        params.extend([term, term, term])
+        params.extend([term] * 4)
     if state.strip():
         requested = {value.strip() for value in state.split("-") if value.strip()}
         state_clauses = []
@@ -594,8 +598,8 @@ def _local_trip_page(
     summary_filters = []
     summary_params = []
     if q.strip():
-        summary_filters.append("(origen ILIKE %s OR destino ILIKE %s OR whatsapp_user ILIKE %s)")
-        summary_params.extend(["%" + q.strip() + "%"] * 3)
+        summary_filters.append("(origen ILIKE %s OR destino ILIKE %s OR whatsapp_user ILIKE %s OR (source = 'street' AND 'viaje de la calle' ILIKE %s))")
+        summary_params.extend(["%" + q.strip() + "%"] * 4)
     if date_from:
         summary_filters.append(f"{local_created_at} >= %s::date")
         summary_params.append(date_from)
@@ -1003,6 +1007,7 @@ def operational(user: dict = Depends(_require_crm_operator), cur=Depends(get_cur
         if schema["capabilities"]["trip_source"]
         else "whatsapp_user IS NULL"
     )
+    street_count = f"(SELECT count(*) FROM livi_trips WHERE {daily_trip_filter} AND source = 'street')" if schema["capabilities"]["trip_source"] else "NULL::bigint"
     # Keep missing optional metrics NULL: zero would falsely claim the source was checked.
     test_count = "(SELECT count(*) FROM livi_trips WHERE activity_type = 'test')" if schema["capabilities"]["trip_activity_type"] else "NULL::bigint"
     whatsapp_quotes_count = "(SELECT count(*) FROM livi_whatsapp_quotes)" if schema["capabilities"]["whatsapp_quotes"] else "NULL::bigint"
@@ -1019,6 +1024,7 @@ def operational(user: dict = Depends(_require_crm_operator), cur=Depends(get_cur
           (SELECT count(*) FROM livi_trips WHERE {daily_trip_filter}) AS trips_total,
           (SELECT count(*) FROM livi_trips WHERE {daily_trip_filter} AND ({source_filter})) AS whatsapp_trip_requests,
           (SELECT count(*) FROM livi_trips WHERE {daily_trip_filter} AND ({crm_source_filter})) AS crm_trip_requests,
+          {street_count} AS street_trips,
           (SELECT count(*) FROM livi_trips WHERE {daily_trip_filter} AND activity_type = 'test') AS test_trips_total,
           NULL::bigint AS whatsapp_quote_requests,
           {whatsapp_quotes_count} AS whatsapp_quotes_total,
@@ -1060,6 +1066,7 @@ def operational(user: dict = Depends(_require_crm_operator), cur=Depends(get_cur
                 "quotes": metric("whatsapp_quotes_total"),
                 "conversations_with_transcript": metric("whatsapp_conversations_with_transcript"),
             },
+            "street": {"trips": int(activity_row.get("street_trips") or 0)},
             "crm": {
                 "trip_requests": metric("crm_trip_requests"),
             },
@@ -1316,7 +1323,7 @@ def live_travels(
 
 
 _PREMIUM_TRIPS_SQL = """
-    SELECT t.id AS trip_id,
+    SELECT t.id AS trip_id, t.source, t.route_distance_km,
            COALESCE(t.original_fare, t.fare)::numeric(12,2) AS total,
            COALESCE(t.tracking_plate, dv.vehicle_label) AS vehicle,
            COALESCE(t.tracking_vehicle_model, v.model) AS vehicle_model,
@@ -1366,10 +1373,10 @@ def agency_commissions(
 ):
     """Calcula la comisión real sobre viajes Express completados."""
     where, params = _agency_filters(date_from, date_to, owner_id)
-    cur.execute(f"SELECT count(*) AS total, count(DISTINCT vehicle) AS vehicles, COALESCE(sum(total), 0) AS total_amount FROM ({_PREMIUM_TRIPS_SQL}) premium{where}", params)
+    cur.execute(f"SELECT count(*) AS total, count(DISTINCT vehicle) AS vehicles, COALESCE(sum(total), 0) AS total_amount, count(*) FILTER (WHERE source = 'street') AS street_trips FROM ({_PREMIUM_TRIPS_SQL}) premium{where}", params)
     totals = cur.fetchone()
     cur.execute(
-        f"SELECT trip_id AS travel_id, vehicle, vehicle_model, owner, total, ROUND(total * 0.15, 2) AS commission, 15.00 AS commission_percent, completed_at, commission_id IS NOT NULL AS settled, settled_at FROM ({_PREMIUM_TRIPS_SQL}) premium{where} ORDER BY completed_at DESC, trip_id DESC LIMIT %s OFFSET %s",
+        f"SELECT trip_id AS travel_id, source, route_distance_km, vehicle, vehicle_model, owner, total, ROUND(total * 0.15, 2) AS commission, 15.00 AS commission_percent, completed_at, commission_id IS NOT NULL AS settled, settled_at FROM ({_PREMIUM_TRIPS_SQL}) premium{where} ORDER BY completed_at DESC, trip_id DESC LIMIT %s OFFSET %s",
         params + [size, (page - 1) * size],
     )
     items = [dict(row) for row in cur.fetchall()]
@@ -1378,7 +1385,7 @@ def agency_commissions(
     total = int(totals["total"])
     total_amount = float(totals["total_amount"])
     return {"source": "livre-cloud", "owners": owners, "items": items, "total": total, "page": page, "size": size,
-            "totals": {"trips": total, "vehicles": int(totals["vehicles"] or 0), "total": total_amount, "commission": round(total_amount * 0.15, 2), "commission_percent": 15.0},
+            "totals": {"trips": total, "vehicles": int(totals["vehicles"] or 0), "total": total_amount, "commission": round(total_amount * 0.15, 2), "commission_percent": 15.0, "street_trips": int(totals["street_trips"] or 0)},
             "warning": None if total else "No hay viajes Express completados para liquidar."}
 
 
@@ -1431,6 +1438,10 @@ def driver_shift_closures(
     cur.execute(
         f"""SELECT c.id, c.closure_date, c.trip_count, c.total_revenue,
                    c.driver_revenue, c.commission, c.created_at,
+                   (SELECT count(*) FROM livi_trips t WHERE t.assigned_driver_user_id::text = c.driver_user_id::text
+                      AND t.source = 'street' AND t.status = 'completed'
+                      AND COALESCE(t.updated_at, t.created_at) >= c.closure_date
+                      AND COALESCE(t.updated_at, t.created_at) < c.closure_date + 1)::int AS street_trips,
                    c.driver_user_id, COALESCE(u.name, u.username, c.driver_user_id::text) AS driver_name,
                    COALESCE(v.vehicle_labels, ARRAY[]::text[]) AS vehicle_labels
               FROM livre_driver_shift_closures c
@@ -1480,8 +1491,8 @@ def _travel_history_page(
     filters, params = [], []
     if q.strip():
         term = f"%{q.strip()}%"
-        filters.append("(t.origen ILIKE %s OR t.destino ILIKE %s OR t.whatsapp_user ILIKE %s OR COALESCE(u.name, u.username, '') ILIKE %s OR COALESCE(t.tracking_plate, '') ILIKE %s)")
-        params.extend([term] * 5)
+        filters.append("(t.origen ILIKE %s OR t.destino ILIKE %s OR t.whatsapp_user ILIKE %s OR COALESCE(u.name, u.username, '') ILIKE %s OR COALESCE(t.tracking_plate, '') ILIKE %s OR (t.source = 'street' AND 'viaje de la calle' ILIKE %s))")
+        params.extend([term] * 6)
     if state.strip():
         states = [value.strip() for value in state.split(",") if value.strip()]
         if states:
@@ -1533,9 +1544,11 @@ def _travel_history_page(
     cur.execute(
         f"""SELECT COALESCE(SUM(gross_amount), 0) AS gross_amount,
                    COALESCE(SUM(commission_amount), 0) AS commission_amount,
-                   COALESCE(SUM(driver_amount), 0) AS driver_amount
+                   COALESCE(SUM(driver_amount), 0) AS driver_amount,
+                   count(*) FILTER (WHERE source = 'street' AND status = 'completed') AS street_trips,
+                   COALESCE(SUM(gross_amount) FILTER (WHERE source = 'street' AND status = 'completed'), 0) AS street_amount
               FROM (
-                SELECT COALESCE(t.original_fare, t.fare) AS gross_amount,
+                SELECT t.source, t.status, COALESCE(t.original_fare, t.fare) AS gross_amount,
                        CASE WHEN t.status = 'completed' AND t.service_type_id = '1' THEN ROUND(COALESCE(t.original_fare, t.fare) * 0.15, 2) ELSE 0 END AS commission_amount,
                        CASE WHEN t.status = 'completed' THEN COALESCE(t.original_fare, t.fare) - CASE WHEN t.service_type_id = '1' THEN ROUND(COALESCE(t.original_fare, t.fare) * 0.15, 2) ELSE 0 END ELSE NULL END AS driver_amount
                   {from_sql}{where}

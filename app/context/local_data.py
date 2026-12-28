@@ -189,7 +189,7 @@ def get_local_data_context(query: str) -> str:
                 condition, params = _condition(("u.name", "u.username", "u.email", "CAST(t.assigned_driver_user_id AS TEXT)", "t.tracking_driver_name"), terms)
                 date_sql, date_params = _date_filter(normalized)
                 cur.execute(f"""SELECT t.id, t.origen, t.destino, t.status, t.tracking_driver_name,
-                    t.tracking_plate, t.created_at, t.updated_at
+                    t.tracking_plate, t.created_at, t.updated_at{', t.source' if 'source' in trip_columns else ''}
                     FROM livi_trips t
                     LEFT JOIN livre_driver_accounts a ON a.user_id = t.assigned_driver_user_id
                     LEFT JOIN livre_users u ON u.id = a.user_id
@@ -202,6 +202,7 @@ def get_local_data_context(query: str) -> str:
                             f"ID={_fmt(row['id'])}", f"origen={_fmt(row['origen'])}", f"destino={_fmt(row['destino'])}",
                             f"estado={_fmt(row['status'])}", f"chofer={_fmt(row['tracking_driver_name'])}",
                             f"patente={_fmt(row['tracking_plate'])}", f"creado={_fmt(row['created_at'])}",
+                            *(["viaje de la calle (sin pedido previo)"] if row.get("source") == "street" else []),
                         ]))
                     return "\n".join(parts)
 
