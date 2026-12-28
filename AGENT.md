@@ -806,6 +806,7 @@ Cuando el dueño pregunte "¿cuándo hicimos un backup?", la respuesta está ac�
 ## Viaje de la calle
 
 - El conductor levanta a alguien sin pedido previo: `POST /mobility/driver/street-trips/start` crea el viaje ya en curso (`source='street'`, Livre Express, efectivo) y `/{id}/finish` calcula km y precio. Código: `app/mobility/street_trips.py`.
-- **Los km salen del recorrido GPS guardado**, no de una línea recta: se descartan el temblor con el auto parado, los saltos y las posiciones atrasadas. Un hueco sin puntos se mide por calle. Precio: km × tarifa + costo fijo de Express, sin descuento comercial. No cobra espera.
+- **Los km salen del recorrido GPS guardado**, no de una línea recta: se descartan el temblor con el auto parado, los saltos y las posiciones atrasadas. Al finalizar, todo el recorrido se ajusta a las calles del mapa (`match_streets`, servicio OSRM); si el resultado no es coherente con el GPS se usa el GPS, y los huecos sin puntos se miden por la ruta de calles. `[MAPA SALUD]` en el log de inicio compara ambos métodos. Precio: km × tarifa + costo fijo de Express, sin descuento comercial. No cobra espera.
 - El teléfono suma lo que todavía no pudo mandar (`js/street-trip.js` en livre-conductor, mismo criterio). Si finaliza sin internet, ese precio ya cobrado vale (hasta 25 % o $1.000 de diferencia) y el cierre se envía solo. Para iniciar hace falta internet.
 - Cualquier otro camino que pase el viaje a `completed` también calcula el precio. No se puede pasar a otro conductor.
+- `source='street'` / `is_street` identifica estos viajes en el historial y los cierres del chofer, comisiones, histórico, gestión, línea del viaje y las consultas de Livi.

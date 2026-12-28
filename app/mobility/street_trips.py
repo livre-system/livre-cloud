@@ -7,6 +7,7 @@ import logging
 import math
 import secrets
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Callable
@@ -31,8 +32,11 @@ SLOW_STEP_M = 60       # si además tardó en moverse está detenido o casi: se 
 SLOW_AFTER_S = 15
 MAX_SPEED_MPS = 45     # 162 km/h: un salto más rápido es un error del GPS
 U_TURN_MPS = 18       # 65 km/h
-GAP_SECONDS = 60       # hueco sin puntos: ese tramo se mide por calle, no en línea recta
-GAP_METERS = 400
+GAP_SECONDS = 20       # hueco sin puntos: ese tramo se mide por calle, no en línea recta
+GAP_METERS = 120
+MAX_GAP_ROUTES = 25    # tramos que se consultan al mapa, los más largos primero
+MATCH_URL = "https://router.project-osrm.org/match/v1/driving"
+MATCH_POINTS = 90      # el servicio acepta hasta 100 puntos por pedido
 
 
 def meters(a: dict, b: dict) -> float:
@@ -89,20 +93,72 @@ def clean_path(points: list[dict]) -> list[dict]:
     return kept
 
 
-def path_km(points: list[dict], street_km: Callable[[dict, dict], float] | None = None) -> float:
-    path = clean_path(points)
-    total = 0.0
-    for a, b in zip(path, path[1:]):
-        straight = meters(a, b)
-        leg = straight
-        if street_km and _seconds(a, b) > GAP_SECONDS and straight > GAP_METERS:
+def _is_gap(a: dict, b: dict) -> bool:
+    return _seconds(a, b) > GAP_SECONDS and meters(a, b) > GAP_METERS
+
+
+def _path_meters(path: list[dict], street_km: Callable[[dict, dict], float] | None = None) -> float:
+    legs = [meters(a, b) for a, b in zip(path, path[1:])]
+    if street_km:
+        gaps = sorted((i for i in range(len(legs)) if _is_gap(path[i], path[i + 1])), key=lambda i: -legs[i])
+        for i in gaps[:MAX_GAP_ROUTES]:
             try:
-                by_street = street_km(a, b) * 1000
-                if straight <= by_street <= straight * 3:
-                    leg = by_street
+                by_street = street_km(path[i], path[i + 1]) * 1000
+                if legs[i] <= by_street <= legs[i] * (3 if legs[i] > 1000 else 2):
+                    legs[i] = by_street
             except Exception as exc:  # noqa: BLE001 — sin mapa queda la línea recta
                 log.warning("street_trip_gap_route error=%s", type(exc).__name__)
-        total += leg
+    return sum(legs)
+
+
+def match_streets(path: list[dict]) -> float | None:
+    """Metros por las calles que recorrió el auto, siguiendo todos sus puntos. None si el mapa no las reconoce."""
+    import httpx
+
+    start = int(path[0]["recorded_at"].timestamp())
+    seconds: list[int] = []
+    for point in path:  # el servicio exige horas crecientes
+        at = int(point["recorded_at"].timestamp()) - start
+        seconds.append(max(at, seconds[-1] + 1) if seconds else 0)
+    try:
+        response = httpx.get(
+            f"{MATCH_URL}/" + ";".join(f"{p['longitude']:.6f},{p['latitude']:.6f}" for p in path),
+            params={"overview": "false", "gaps": "ignore", "radiuses": ";".join(["20"] * len(path)),
+                    "timestamps": ";".join(str(1_600_000_000 + s) for s in seconds)},
+            headers={"User-Agent": "LivreCloud/1.0"}, timeout=5,
+        )
+        data = response.json()
+        matchings = data.get("matchings") or []
+        found = data.get("tracepoints") or []
+        # Todo el tramo en una sola calle continua y con las dos puntas reconocidas; si no, no sirve.
+        if data.get("code") != "Ok" or len(matchings) != 1 or not found or found[0] is None or found[-1] is None:
+            return None
+        return float(matchings[0]["distance"])
+    except Exception as exc:  # noqa: BLE001 — sin mapa se usa el recorrido GPS
+        log.warning("street_trip_match error=%s", type(exc).__name__)
+        return None
+
+
+def path_km(points: list[dict], street_km: Callable[[dict, dict], float] | None = None,
+            match: Callable[[list[dict]], float | None] | None = None) -> float:
+    """Kilómetros recorridos. Con `match` se miden sobre las calles del mapa; lo que no se reconozca, por el GPS."""
+    path = clean_path(points)
+    if not match or len(path) < 3:
+        return round(_path_meters(path, street_km) / 1000, 2)
+    chunks = [path[i:i + MATCH_POINTS] for i in range(0, len(path) - 1, MATCH_POINTS - 1)]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        matched = list(pool.map(match, chunks))
+    total, on_streets = 0.0, 0
+    for chunk, by_street in zip(chunks, matched):
+        gps = _path_meters(chunk)
+        has_gap = any(_is_gap(a, b) for a, b in zip(chunk, chunk[1:]))
+        # Muy distinto del GPS es una calle mal reconocida: ni se regala ni se cobra de más.
+        if by_street is not None and gps * 0.93 <= by_street <= gps * (1.6 if has_gap else 1.15):
+            total += by_street
+            on_streets += 1
+        else:
+            total += _path_meters(chunk, street_km)
+    log.info("street_trip_km gps_m=%.0f final_m=%.0f tramos=%s por_calle=%s", _path_meters(path), total, len(chunks), on_streets)
     return round(total / 1000, 2)
 
 
@@ -195,7 +251,7 @@ def close_street_trip(cur, trip_id: int, driver_id: str, *, latitude: float | No
     # Terminó sin internet: lo que el auto anduvo después ya no es de este viaje.
     cur.execute("DELETE FROM livre_trip_location_history WHERE trip_id = %s AND recorded_at > %s", (trip_id, end))
     points = _points(cur, trip_id, end)
-    km = path_km(points, route_distance_km)
+    km = path_km(points, route_distance_km, match_streets)
     fare = fare_for(km, street_tariff())
     if charged_fare is not None and charged_fare != fare:
         # Sin internet el precio lo dijo el teléfono y ya se cobró: vale ese, si es razonable.

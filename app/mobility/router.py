@@ -938,6 +938,13 @@ def _history_bounds(date_from: date, date_to: date) -> tuple[datetime, datetime]
     )
 
 
+# Cuántos viajes de la calle entran en cada cierre: mismo período que cuenta _history_response.
+CLOSURE_STREET_TRIPS_SQL = """(SELECT count(*) FROM livi_trips t WHERE t.assigned_driver_user_id::text = livre_driver_shift_closures.driver_user_id::text
+                      AND t.source = 'street' AND t.status = 'completed'
+                      AND COALESCE(t.updated_at, t.created_at) >= livre_driver_shift_closures.closure_date
+                      AND COALESCE(t.updated_at, t.created_at) < livre_driver_shift_closures.closure_date + 1)::int AS street_trips"""
+
+
 def _history_response(cur, user_id: str, date_from: date, date_to: date) -> dict:
     start, end = _history_bounds(date_from, date_to)
     cur.execute(
@@ -951,7 +958,7 @@ def _history_response(cur, user_id: str, date_from: date, date_to: date) -> dict
                CASE WHEN t.final_fare IS NOT NULL THEN 'commercial' ELSE t.fare_source END AS fare_source,
                NULLIF(t.passenger_name, '') AS passenger_name,
                t.origen_latitude, t.origen_longitude, t.destino_latitude, t.destino_longitude,
-               t.route_distance_km
+               t.route_distance_km, t.source
         FROM livi_trips t
         WHERE t.assigned_driver_user_id = %s
           AND t.status = 'completed'
@@ -966,6 +973,7 @@ def _history_response(cur, user_id: str, date_from: date, date_to: date) -> dict
         row["original_fare"] if row["original_fare"] is not None else row["fare"]
         for row in items
     ]
+    street = [value for row, value in zip(items, gross_values) if row.get("source") == street_trips.SOURCE]
     total_revenue = sum((value for value in gross_values if value is not None), Decimal("0"))
     driver_values = [_driver_fare(row) for row in items]
     driver_values_decimal = [Decimal(str(value)) for value in driver_values if value is not None]
@@ -980,6 +988,8 @@ def _history_response(cur, user_id: str, date_from: date, date_to: date) -> dict
         "total_revenue": total_revenue,
         "driver_revenue": driver_revenue,
         "commission": commission,
+        "street_trips": len(street),
+        "street_revenue": sum((value for value in street if value is not None), Decimal("0")),
         "items": [
             {
                 "id": row["id"], "origin": short_address(row["origen"]), "destination": short_address(row["destino"]),
@@ -994,6 +1004,7 @@ def _history_response(cur, user_id: str, date_from: date, date_to: date) -> dict
                 "origen_latitude": row.get("origen_latitude"), "origen_longitude": row.get("origen_longitude"),
                 "destino_latitude": row.get("destino_latitude"), "destino_longitude": row.get("destino_longitude"),
                 "route_distance_km": row.get("route_distance_km"),
+                "is_street": row.get("source") == street_trips.SOURCE,
             }
             for row in items
         ],
@@ -1012,8 +1023,8 @@ def driver_history(
 @router.get("/driver/shift-closures", response_model=list[DriverShiftClosure])
 def driver_shift_closures(cur=Depends(get_cursor_dep), user: dict = Depends(require_driver)):
     cur.execute(
-        """SELECT id, closure_date, trip_count, total_revenue, driver_revenue,
-                  commission, created_at
+        f"""SELECT id, closure_date, trip_count, total_revenue, driver_revenue,
+                  commission, created_at, {CLOSURE_STREET_TRIPS_SQL}
            FROM livre_driver_shift_closures
            WHERE driver_user_id = %s
            ORDER BY closure_date DESC, id DESC
@@ -1041,7 +1052,7 @@ def create_driver_shift_closure(
     row = cur.fetchone()
     if not row:
         raise HTTPException(status_code=409, detail="Este turno ya está cerrado")
-    return row
+    return {**row, "street_trips": history["street_trips"]}
 
 
 def _pdf_text(value: object) -> bytes:
@@ -1055,6 +1066,7 @@ def _daily_closure_pdf(row: dict) -> bytes:
         "LIVRE - RESUMEN DIARIO",
         f"Fecha: {row['closure_date']}",
         f"Viajes: {row['trip_count']}",
+        f"De ellos, viajes de la calle: {row.get('street_trips') or 0}",
         f"Total facturado: {row['total_revenue']}",
         f"Importe del conductor: {row['driver_revenue']}",
         f"Comisiones: {row['commission']}",
@@ -1094,7 +1106,8 @@ def driver_shift_closure_pdf(
     closure_id: str, cur=Depends(get_cursor_dep), user: dict = Depends(require_driver),
 ):
     cur.execute(
-        """SELECT id, closure_date, trip_count, total_revenue, driver_revenue, commission
+        f"""SELECT id, closure_date, trip_count, total_revenue, driver_revenue, commission,
+                  {CLOSURE_STREET_TRIPS_SQL}
            FROM livre_driver_shift_closures
            WHERE id = %s AND driver_user_id = %s""",
         (closure_id, user["id"]),

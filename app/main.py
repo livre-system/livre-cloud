@@ -112,6 +112,11 @@ async def lifespan(app: FastAPI):
         start_check()
     except Exception as exc:  # noqa: BLE001
         print(f">>> [IA SALUD] error: {type(exc).__name__}", flush=True)
+    try:
+        from app.mobility.street_check import start_check as start_street_check
+        start_street_check()
+    except Exception as exc:  # noqa: BLE001
+        print(f">>> [MAPA SALUD] error: {type(exc).__name__}", flush=True)
     outbox_task = None
     if os.getenv("OUTBOX_WORKER_ENABLED", "true").lower() == "true":
         outbox_task = asyncio.create_task(_outbox_loop())
