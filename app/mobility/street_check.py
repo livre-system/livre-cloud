@@ -6,11 +6,11 @@ from datetime import datetime, timedelta, timezone
 
 def _check() -> None:
     from app.integrations.google_maps import route_geometry
-    from app.mobility.street_trips import match_streets, meters, path_km
+    from app.mobility.street_trips import street_legs, meters, path_km
 
     try:
         # Recorrido inventado por el centro de Bahía Blanca: no es de ningún viaje.
-        route = route_geometry({"latitude": -38.7183, "longitude": -62.2663}, {"latitude": -38.7010, "longitude": -62.2400})
+        route = route_geometry({"latitude": -38.7183, "longitude": -62.2663}, {"latitude": -38.7460, "longitude": -62.1700})
         line = [{"latitude": lat, "longitude": lng} for lng, lat in route["coordinates"]]
         real = sum(meters(a, b) for a, b in zip(line, line[1:]))
         rnd = random.Random(7)
@@ -28,7 +28,7 @@ def _check() -> None:
                     pending += step
                 pending -= leg
                 walked += leg
-            print(f">>> [MAPA SALUD] cada={step}m real_km={real / 1000:.2f} gps_km={path_km(points)} por_calle_km={path_km(points, None, match_streets)}", flush=True)
+            print(f">>> [MAPA SALUD] cada={step}m real_km={real / 1000:.2f} gps_km={path_km(points)} por_calle_km={path_km(points, None, street_legs)}", flush=True)
     except Exception as exc:  # noqa: BLE001
         print(f">>> [MAPA SALUD] error: {type(exc).__name__}", flush=True)
 
