@@ -127,13 +127,21 @@ def match_streets(path: list[dict]) -> float | None:
                     "timestamps": ";".join(str(1_600_000_000 + s) for s in seconds)},
             headers={"User-Agent": "LivreCloud/1.0"}, timeout=5,
         )
-        data = response.json()
+        data = response.json() if response.status_code in (200, 400) else {}
         matchings = data.get("matchings") or []
         found = data.get("tracepoints") or []
-        # Todo el tramo en una sola calle continua y con las dos puntas reconocidas; si no, no sirve.
-        if data.get("code") != "Ok" or len(matchings) != 1 or not found or found[0] is None or found[-1] is None:
+        log.info("street_trip_match http=%s code=%s puntos=%s partes=%s sin_calle=%s metros=%.0f %s", response.status_code,
+                 data.get("code"), len(path), len(matchings), sum(t is None for t in found),
+                 sum(m["distance"] for m in matchings), str(data.get("message") or "")[:120])
+        if data.get("code") != "Ok" or not found or found[0] is None or found[-1] is None:
             return None
-        return float(matchings[0]["distance"])
+        total = sum(float(m["distance"]) for m in matchings)
+        # Si el mapa lo partió en varias partes, se suma lo que hay entre una y la siguiente.
+        located = [(i, t["matchings_index"]) for i, t in enumerate(found) if t is not None]
+        for (i, part), (j, following) in zip(located, located[1:]):
+            if part != following:
+                total += meters(path[i], path[j])
+        return total
     except Exception as exc:  # noqa: BLE001 — sin mapa se usa el recorrido GPS
         log.warning("street_trip_match error=%s", type(exc).__name__)
         return None
