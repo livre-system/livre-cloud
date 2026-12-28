@@ -753,6 +753,7 @@ def diagnostico_empresa(dias: int = 15) -> str:
                       COUNT(*) AS total,
                       COUNT(*) FILTER (WHERE {wa}) AS whatsapp,
                       COUNT(*) FILTER (WHERE {crm}) AS crm,
+                      COUNT(*) FILTER (WHERE t.source = 'street') AS street,
                       COUNT(*) FILTER (WHERE t.status = 'completed') AS done,
                       COUNT(*) FILTER (WHERE t.status = 'cancelled') AS cancelled,
                       COUNT(*) FILTER (WHERE t.status = 'lost') AS lost,
@@ -785,7 +786,7 @@ def diagnostico_empresa(dias: int = 15) -> str:
         lines = [
             f"Últimos {dias} días: {total} viajes reales. Finalizados {r['done']} ({pct(r['done'], total)}), "
             f"cancelados {r['cancelled']} ({pct(r['cancelled'], total)}), perdidos {r['lost']}, sin asignar {r['unassigned']}.",
-            f"Por canal: WhatsApp {r['whatsapp']} pedidos ({r['done_wa']} finalizados); CRM/web {r['crm']} pedidos ({r['done_crm']} finalizados).",
+            f"Por canal: WhatsApp {r['whatsapp']} pedidos ({r['done_wa']} finalizados); CRM/web {r['crm']} pedidos ({r['done_crm']} finalizados); de la calle {r['street']}.",
             f"Facturado en viajes finalizados: ARS {r['revenue']}. Choferes disponibles ahora: {available}.",
         ]
         if top:

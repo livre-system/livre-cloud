@@ -802,3 +802,10 @@ Cuando el dueño pregunte "¿cuándo hicimos un backup?", la respuesta está ac�
 - **Respaldos del servidor:** Groq (`gpt-oss-120b` y `gpt-oss-20b`, cupo gratis por modelo) y último Gemini, que hoy rechaza con 402 por falta de pago.
 - Al iniciar, `[IA SALUD]` en el log prueba cada proveedor. `gpt-4.1-mini` se descartó en WhatsApp: registraba sin confirmar.
 - La transcripción de audios sigue en Groq (Whisper).
+
+## Viaje de la calle
+
+- El conductor levanta a alguien sin pedido previo: `POST /mobility/driver/street-trips/start` crea el viaje ya en curso (`source='street'`, Livre Express, efectivo) y `/{id}/finish` calcula km y precio. Código: `app/mobility/street_trips.py`.
+- **Los km salen del recorrido GPS guardado**, no de una línea recta: se descartan el temblor con el auto parado, los saltos y las posiciones atrasadas. Un hueco sin puntos se mide por calle. Precio: km × tarifa + costo fijo de Express, sin descuento comercial. No cobra espera.
+- El teléfono suma lo que todavía no pudo mandar (`js/street-trip.js` en livre-conductor, mismo criterio). Si finaliza sin internet, ese precio ya cobrado vale (hasta 25 % o $1.000 de diferencia) y el cierre se envía solo. Para iniciar hace falta internet.
+- Cualquier otro camino que pase el viaje a `completed` también calcula el precio. No se puede pasar a otro conductor.

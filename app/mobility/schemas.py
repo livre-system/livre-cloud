@@ -121,6 +121,18 @@ class PassengerTrackingTrip(PublicTrip):
     cancellation_reason: str | None = None
 
 
+class StreetMeter(BaseModel):
+    """Contador en vivo del viaje de la calle."""
+    km: float
+    fare: float
+    price_per_km: float
+    fixed_cost: float
+    latitude: float | None = None
+    longitude: float | None = None
+    # Antigüedad del último punto contado: la app suma lo que todavía no pudo mandar.
+    age_ms: int = 0
+
+
 class DriverTrip(PublicTrip):
     """Viaje asignado al conductor autenticado."""
     origin_latitude: float | None = None
@@ -141,6 +153,9 @@ class DriverTrip(PublicTrip):
     passenger_name: str | None = None
     passenger_phone: str | None = None
     requested_by_name: str | None = None
+    # Viaje de la calle: sin pedido previo, se cobra por lo recorrido.
+    is_street: bool = False
+    meter: StreetMeter | None = None
 
 
 class DriverHistoryItem(BaseModel):
