@@ -35,6 +35,10 @@ router = APIRouter(prefix="/chat", tags=["chat"])
 @router.get("/voice-token")
 async def dashboard_voice_token(user: dict = Depends(require_auth)):
     """Return a short-lived ElevenLabs ConvAI URL for the dashboard operator."""
+    if demo.enabled():
+        import asyncio as _asyncio
+        from app.demo.voice import voice_session
+        return await _asyncio.to_thread(voice_session, "DASHBOARD")
     api_key = os.getenv("ELEVENLABS_API_KEY")
     agent_id = os.getenv("ELEVENLABS_DASHBOARD_AGENT_ID") or os.getenv("ELEVENLABS_DRIVER_AGENT_ID", os.getenv("ELEVENLABS_AGENT_ID"))
     if not api_key or not agent_id:

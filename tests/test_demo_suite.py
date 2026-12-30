@@ -10,7 +10,7 @@ import os, httpx
 from app.demo import guard
 guard.install()
 assert not [k for k in os.environ if k.startswith(('META_', 'TELNYX_', 'TWILIO_', 'MERCADOPAGO_', 'ELEVENLABS_'))], 'quedaron claves'
-for url in ('https://graph.facebook.com/x', 'https://api.mercadopago.com/x', 'https://api.elevenlabs.io/x', 'https://api.telnyx.com/x',
+for url in ('https://graph.facebook.com/x', 'https://api.mercadopago.com/x', 'https://api.elevenlabs.io/v1/convai/agents', 'https://api.elevenlabs.io/v1/convai/whatsapp/outbound-message', 'https://api.telnyx.com/x',
             'https://livre-cloud-production.up.railway.app/ready'):
     try:
         httpx.get(url)

@@ -14,6 +14,7 @@ import time
 import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 
+from app import demo
 from app.voice.agent_models import VOICE_LLM
 from app.core.names import first_name
 from app.core.jwt import optional_auth
@@ -179,10 +180,7 @@ def _check_anon_limit(ip: str) -> None:
             _anon_sessions.pop(key, None)
 
 
-@router.get("/session")
-def passenger_voice_session(request: Request, name: str | None = None, user: dict | None = Depends(optional_auth)):
-    if not user:
-        _check_anon_limit(_client_ip(request))
+def _signed_session() -> dict:
     agent_id = os.getenv("PASSENGER_VOICE_AGENT_ID", "").strip()
     if not agent_id:
         raise HTTPException(status_code=503, detail="Livi no está disponible en este momento")
@@ -200,9 +198,20 @@ def passenger_voice_session(request: Request, name: str | None = None, user: dic
         log.error("[PASSENGER VOICE] ElevenLabs respondió %s", response.status_code)
         raise HTTPException(status_code=502, detail="No pudimos conectar con Livi, probá de nuevo")
     from app.voice.conversation_token import conversation_token
+    return {"signed_url": response.json().get("signed_url"), "conversation_token": conversation_token(agent_id)}
+
+
+@router.get("/session")
+def passenger_voice_session(request: Request, name: str | None = None, user: dict | None = Depends(optional_auth)):
+    if not user:
+        _check_anon_limit(_client_ip(request))
+    if demo.enabled():
+        from app.demo.voice import voice_session
+        session = voice_session("PASSENGER")
+    else:
+        session = _signed_session()
     return {
-        "signed_url": response.json().get("signed_url"),
-        "conversation_token": conversation_token(agent_id),
+        **session,
         "dynamic_variables": {
             "passenger_name": (first_name((user or {}).get("name")) or first_name((name or "")[:40]) or "Pasajero"),
             # La app los reemplaza con el viaje real; estos valores evitan que falten.
