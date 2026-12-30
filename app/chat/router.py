@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File,
 from pydantic import BaseModel, Field
 from typing import Literal
 from fastapi.responses import StreamingResponse, Response
+from app import demo
 from app.core.jwt import require_auth
 from app.voice.factory import get_voice_provider
 from app.llm.factory import get_llm_provider
@@ -1097,7 +1098,7 @@ def _get_operational_context(query: str = "") -> str:
         return ""
 
 
-_RULES_FIRST = os.getenv("LIVI_RULES_FIRST") == "1"
+_RULES_FIRST = os.getenv("LIVI_RULES_FIRST") == "1" or demo.livi_without_ai()
 _PENDING_TRIPS: dict[str, dict] = {}
 _CONFIRM_RE = re.compile(r"^\s*(s[ií]\b|confirm\w*|dale\b|hacelo|crealo|créalo)", re.I)
 _CANCEL_RE = re.compile(r"^\s*(no\b|cancel\w*|olvidalo|olvídalo)", re.I)
@@ -1669,7 +1670,7 @@ def chat(body: ChatRequest, user: dict = Depends(require_auth)):
         logging.getLogger(__name__).info("[CHAT DEBUG] prompt_chars=%d message_chars=%d messages=%d provider=%s", len(system_prompt), sum(len(m["content"]) for m in chat_messages), len(chat_messages), body.provider)
         messages = [{"role": "system", "content": system_prompt}] + chat_messages
         direct_reply = _direct_operational_reply(query, chat_id=chat_id) if _RULES_FIRST else None
-        deterministic = direct_reply or (_deterministic_reply(query) if _RULES_FIRST else None)
+        deterministic = direct_reply or (_deterministic_reply(query) if _RULES_FIRST else None) or (demo.LIVI_OFFLINE_REPLY if demo.livi_without_ai() else None)
         if deterministic:
             reply = deterministic
         else:
@@ -1753,7 +1754,7 @@ def chat_stream(body: ChatRequest, user: dict = Depends(require_auth)):
         logging.getLogger(__name__).info("[CHAT DEBUG] prompt_chars=%d message_chars=%d messages=%d provider=%s", len(system_prompt), sum(len(m["content"]) for m in chat_messages), len(chat_messages), body.provider)
         messages = [{"role": "system", "content": system_prompt}] + chat_messages
         direct_reply = _direct_operational_reply(query, chat_id=chat_id) if _RULES_FIRST else None
-        deterministic = direct_reply or (_deterministic_reply(query) if _RULES_FIRST else None)
+        deterministic = direct_reply or (_deterministic_reply(query) if _RULES_FIRST else None) or (demo.LIVI_OFFLINE_REPLY if demo.livi_without_ai() else None)
         llm = None if deterministic else get_llm_provider(body.provider)
 
         full_reply = []

@@ -11,6 +11,7 @@ import base64
 import hashlib
 import json
 import logging
+import os
 import re
 import threading
 from datetime import date, datetime
@@ -19,6 +20,7 @@ from typing import Any
 
 from psycopg2 import sql
 
+from app import demo
 from app.core.database import get_cursor
 from app.memory.embeddings import get_embedding, get_embeddings, get_query_embedding
 from app.core.encryption import encrypt, decrypt
@@ -141,6 +143,8 @@ def _upsert_chunk(
     row_count: int,
     embedding: list[float] | None = None,
 ) -> str:
+    if demo.enabled() and not os.getenv("OPENAI_API_KEY"):
+        return "skipped"
     content_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
     with get_cursor() as cur:
         cur.execute(
