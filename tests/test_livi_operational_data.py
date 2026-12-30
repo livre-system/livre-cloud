@@ -1,7 +1,8 @@
 """Livi cuenta a los choferes con el mismo criterio que el panel."""
 import inspect
 
-from app.chat import admin_lookup, router
+from app.chat import admin_lookup
+from app.chat import operational as router
 
 
 def test_disponible_exige_app_conectada_y_sin_viaje():

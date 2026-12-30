@@ -1,5 +1,5 @@
-from app.chat import router as chat_router
-from app.chat.router import _address_variants, _fuzzy_name_match, _person_search_words, _safe_person_label
+from app.chat import operational as chat_router
+from app.chat.operational import _address_variants, _fuzzy_name_match, _person_search_words, _safe_person_label
 
 
 def test_fuzzy_name_match_accepts_reasonable_typo_and_reordered_name():
