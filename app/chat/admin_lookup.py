@@ -23,6 +23,15 @@ _STOPWORDS = {
     "me", "te", "se", "lo", "al", "un", "a", "su", "sus", "mi", "tu",
 }
 
+# Mismo criterio que el panel: disponible es quien lo marcó, tiene la app conectada y no está en un viaje.
+_ONLINE = "COALESCE(a.location_updated_at >= NOW() - INTERVAL '2 minutes', FALSE)"
+_ON_TRIP = """EXISTS (SELECT 1 FROM livi_trips busy WHERE busy.assigned_driver_user_id = a.user_id
+    AND busy.status IN ('assigned', 'arriving', 'in_progress') AND busy.created_at >= NOW() - INTERVAL '12 hours')"""
+AVAILABLE_NOW = f"(a.operational_status = 'available' AND {_ONLINE} AND NOT {_ON_TRIP})"
+EFFECTIVE_STATUS = f"""(CASE WHEN {_ON_TRIP} THEN 'en viaje' WHEN a.operational_status = 'out_of_service' THEN 'fuera de servicio'
+    WHEN NOT {_ONLINE} THEN 'sin conexión' WHEN a.operational_status = 'available' THEN 'disponible' ELSE 'no disponible' END)"""
+
+
 def _ai(expr: str) -> str:
     """Compara sin acentos ni mayúsculas: Pérez y perez son lo mismo."""
     return f"translate(lower({expr}), 'áéíóúüñ', 'aeiouun')"
@@ -77,7 +86,7 @@ def find_drivers(query: str) -> str:
         with get_cursor() as cur:
             cur.execute(
                 f"""
-                SELECT a.user_id, u.name, a.active, a.operational_status,
+                SELECT a.user_id, u.name, a.active, {EFFECTIVE_STATUS} AS operational_status,
                        dp.vehicle_owner_id
                   FROM livre_driver_accounts a
                   JOIN livre_users u ON u.id = a.user_id
@@ -391,7 +400,7 @@ def driver_location(query: str) -> str:
         with get_cursor() as cur:
             cur.execute(
                 f"""
-                SELECT u.name, a.active, a.operational_status,
+                SELECT u.name, a.active, {EFFECTIVE_STATUS} AS operational_status,
                        a.current_latitude, a.current_longitude, a.location_updated_at
                   FROM livre_driver_accounts a
                   JOIN livre_users u ON u.id = a.user_id
@@ -653,11 +662,11 @@ def operations_summary() -> str:
                 COUNT(*) FILTER (WHERE status = 'conflict') AS conflict
               FROM livi_trips""")
             t = cur.fetchone()
-            cur.execute("""SELECT
+            cur.execute(f"""SELECT
                 COUNT(*) FILTER (WHERE active) AS active,
-                COUNT(*) FILTER (WHERE active AND operational_status = 'available') AS available,
+                COUNT(*) FILTER (WHERE a.active AND {AVAILABLE_NOW}) AS available,
                 COUNT(*) FILTER (WHERE active AND location_updated_at >= now() - interval '2 minutes') AS on_map
-              FROM livre_driver_accounts""")
+              FROM livre_driver_accounts a""")
             d = cur.fetchone()
             wa, crm = _source_clause()
             cur.execute(f"""SELECT COUNT(*) FILTER (WHERE {wa}) AS wa24, COUNT(*) FILTER (WHERE {crm}) AS crm24,
@@ -680,20 +689,24 @@ def list_entities(tipo: str, texto: str = "") -> str:
     try:
         with get_cursor() as cur:
             if tipo.startswith("chofer"):
-                cur.execute("""SELECT u.name, a.active, a.operational_status FROM livre_driver_accounts a
-                               JOIN livre_users u ON u.id = a.user_id ORDER BY u.name LIMIT 60""")
+                cur.execute(f"SELECT COUNT(*) AS n, COUNT(*) FILTER (WHERE a.active AND {AVAILABLE_NOW}) AS free FROM livre_driver_accounts a")
+                totals = cur.fetchone()
+                cur.execute(f"""SELECT u.name, a.active, {EFFECTIVE_STATUS} AS operational_status FROM livre_driver_accounts a
+                               JOIN livre_users u ON u.id = a.user_id ORDER BY ({AVAILABLE_NOW}) DESC, u.name LIMIT 60""")
                 rows = cur.fetchall()
-                return f"Choferes ({len(rows)}): " + "; ".join(f"{r['name']} ({'activo' if r['active'] else 'inactivo'}, {r['operational_status'] or 'sin estado'})" for r in rows)
+                return f"Choferes (total {totals['n']}, disponibles ahora {totals['free']}, mostrando {len(rows)}): " + "; ".join(f"{r['name']} ({'activo' if r['active'] else 'inactivo'}, {r['operational_status'] or 'sin estado'})" for r in rows)
             if tipo.startswith("vehic"):
                 cur.execute("""SELECT v.plate, v.brand, v.model, v.year, o.first_name, o.last_name FROM livre_crm_vehicles v
                                LEFT JOIN livre_crm_vehicle_owners o ON o.id = v.owner_id ORDER BY v.plate LIMIT 60""")
                 rows = cur.fetchall()
-                return f"Vehículos ({len(rows)}): " + "; ".join(f"{r['plate']} {r['brand']} {r['model']} {r['year']}" + (f" de {r['first_name']} {r['last_name']}" if r.get('first_name') else "") for r in rows)
+                cur.execute("SELECT COUNT(*) AS n FROM livre_crm_vehicles")
+                return f"Vehículos (total {cur.fetchone()['n']}, mostrando {len(rows)}): " + "; ".join(f"{r['plate']} {r['brand']} {r['model']} {r['year']}" + (f" de {r['first_name']} {r['last_name']}" if r.get('first_name') else "") for r in rows)
             if tipo.startswith("propiet") or tipo.startswith("duen"):
                 cur.execute("""SELECT o.first_name, o.last_name, o.phone, COUNT(v.id) AS n FROM livre_crm_vehicle_owners o
                                LEFT JOIN livre_crm_vehicles v ON v.owner_id = o.id GROUP BY o.id ORDER BY o.last_name LIMIT 60""")
                 rows = cur.fetchall()
-                return f"Propietarios ({len(rows)}): " + "; ".join(f"{r['first_name']} {r['last_name']} ({r['n']} vehículos)" for r in rows)
+                cur.execute("SELECT COUNT(*) AS n FROM livre_crm_vehicle_owners")
+                return f"Propietarios (total {cur.fetchone()['n']}, mostrando {len(rows)}): " + "; ".join(f"{r['first_name']} {r['last_name']} ({r['n']} vehículos)" for r in rows)
             if tipo.startswith("pasaj") or tipo.startswith("client"):
                 if words:
                     where = " AND ".join([f"({_ai('first_name')} LIKE %s OR {_ai('last_name')} LIKE %s OR phone LIKE %s)"] * len(words))
@@ -781,8 +794,7 @@ def diagnostico_empresa(dias: int = 15) -> str:
             )
             r = cur.fetchone()
             cur.execute(
-                """SELECT COUNT(*) AS n FROM livre_driver_accounts WHERE active
-                   AND operational_status = 'available'"""
+                f"SELECT COUNT(*) AS n FROM livre_driver_accounts a WHERE a.active AND {AVAILABLE_NOW}"
             )
             available = cur.fetchone()["n"]
             cur.execute(
