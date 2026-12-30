@@ -4,6 +4,7 @@
 2. Bloquea toda conexión saliente que no sea a los mapas, a la IA de texto o al permiso de voz de la demo.
 """
 import os
+from urllib.parse import urlsplit
 
 from app.demo import enabled
 
@@ -23,6 +24,10 @@ class DemoBlocked(RuntimeError):
 
 def _check(host: str | None, path: str = "") -> None:
     if host == "api.elevenlabs.io" and path == "/v1/convai/conversation/token":
+        return
+    # Avisos de WhatsApp: los manda la suite real, y sólo a los teléfonos de prueba anotados allá.
+    main = urlsplit(os.getenv("LIVRE_DEMO_MAIN_URL", "")).hostname
+    if main and host == main and path == "/internal/demo/whatsapp":
         return
     if str(host or "").lower() not in ALLOWED_HOSTS:
         raise DemoBlocked(f"Demo: conexión bloqueada a {host}")
@@ -76,7 +81,6 @@ def install() -> None:
         original_ws = ws_client.connect.__init__
         if not getattr(original_ws, "_demo", False):
             def ws_init(self, uri, *args, **kwargs):
-                from urllib.parse import urlsplit
                 _check(urlsplit(str(uri)).hostname)
                 return original_ws(self, uri, *args, **kwargs)
             ws_init._demo = True

@@ -29,3 +29,12 @@ def demo_wallet_deposit(user_id: str, amount) -> dict:
                        ON CONFLICT (user_id) DO UPDATE
                        SET balance = livre_wallet_accounts.balance + EXCLUDED.balance, updated_at = NOW()""", (user_id, amount))
     return {"deposit_id": deposit_id, "amount": float(amount), "payment_url": None, "preference_id": "demo", "reference": reference}
+
+
+def demo_approve(payment_id: int, reference: str) -> dict:
+    """Aprueba en el momento un pago que en la suite real iría a Mercado Pago, y libera el viaje."""
+    from app.payments.router import _complete_payment, _payment_row
+    with get_cursor() as cur:
+        cur.execute("UPDATE livi_payments SET status = 'approved' WHERE id = %s", (payment_id,))
+    done = _complete_payment(_payment_row(payment_id=payment_id))
+    return {"reference": reference, "payment_url": done["tracking_url"], "pay_url": done["tracking_url"], "preference_id": "demo", "trip_id": done["trip_id"]}

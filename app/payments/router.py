@@ -16,6 +16,7 @@ from decimal import Decimal
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 
+from app import demo
 from app.core.database import get_cursor
 from app.core.jwt import require_auth
 from app.core.rate_limit import payment_action_limiter
@@ -162,7 +163,8 @@ def create_mercadopago_link(payload: dict, request: Request = None):
     user_id = str(payload.get("user_id") or "").strip() or None
     if source not in {"whatsapp", "passenger"}:
         raise HTTPException(status_code=422, detail="Origen de pago inválido")
-    _access_token()
+    if not demo.enabled():
+        _access_token()
     quote = _get_whatsapp_quote(quote_id, conversation_id, whatsapp_user, source=source)
     if not quote:
         raise HTTPException(status_code=404, detail="Cotización no encontrada, vencida o ya utilizada")
@@ -184,6 +186,9 @@ def create_mercadopago_link(payload: dict, request: Request = None):
             "UPDATE livi_payments SET external_reference = %s, pay_token = %s, pay_token_expires_at = NOW() + INTERVAL '30 minutes' WHERE id = %s",
             (reference, pay_token, payment_id),
         )
+    if demo.enabled():
+        from app.demo.payments import demo_approve
+        return {**demo_approve(payment_id, reference), "payment_id": payment_id, "amount": float(amount), "currency": "ARS", "service_type_id": 2}
 
     preference = {
         "items": [{"title": "Livre Ahorro", "quantity": 1, "currency_id": "ARS", "unit_price": float(amount)}],
@@ -446,6 +451,10 @@ def passenger_wallet_pay(payload: dict, user: dict = Depends(require_auth)):
         result = _complete_payment(_payment_row(payment_id=payment_id))
         return {**result, "paid_with_wallet": float(applied), "charged_mercadopago": 0.0}
 
+    if demo.enabled():
+        from app.demo.payments import demo_approve
+        return {**demo_approve(payment_id, reference), "wallet_applied": float(applied), "amount_to_pay": float(remainder), "wallet_balance_before": float(balance),
+                "paid_with_wallet": float(applied), "charged_mercadopago": float(remainder), "price": float(price)}
     # Lo que falta se cobra con Mercado Pago. El link vence en 30 minutos.
     expires_at = (datetime.now(timezone.utc) + timedelta(minutes=30)).isoformat()
     preference = {
