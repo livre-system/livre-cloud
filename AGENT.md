@@ -838,3 +838,7 @@ Cuando el dueño pregunte "¿cuándo hicimos un backup?", la respuesta está ac�
 - `POST /voice-telnyx/call` exige operador y el audio de Telnyx sólo se abre con un pase corto que genera el servidor.
 - Las rutas viejas de Twilio (`/voice`, `/voice-eleven`, `/voice-gemini`) no se publican salvo `LIVRE_TWILIO_VOICE=1`.
 - Las herramientas de ElevenLabs `trip`, `quote`, `status` e `initiation` todavía no exigen clave; el registro `[TOOL AUTH]` muestra cuáles ya la mandan.
+
+## Chat del panel en dos archivos (2026-12-30)
+- `app/chat/router.py`: rutas, herramientas y armado de la respuesta. `app/chat/operational.py`: respuestas y contexto con datos verificados. Se movió el código sin cambiarlo.
+- `/elevenlabs/trip`, `/quote`, `/status`, `/payment-link` e `/initiation` no reciben clave desde ElevenLabs; para exigirla primero hay que agregarla en esas herramientas del agente real, con permiso del dueño.
