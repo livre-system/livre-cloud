@@ -36,7 +36,6 @@ from app.maintenance.db_console import router as db_console_router
 from app.maintenance.promo_audio import router as promo_audio_router
 from app.maintenance.semaforo import router as semaforo_router, record_server_error
 from app.voice.passenger_voice import router as passenger_voice_router
-from app.core.outbox import run_once
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):

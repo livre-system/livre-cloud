@@ -1,6 +1,14 @@
 .env
+.env.*
 .git
 __pycache__
 *.pyc
 *.pyo
 .DS_Store
+.github
+docs
+images
+reports
+qa
+tests
+*.har

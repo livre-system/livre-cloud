@@ -646,28 +646,6 @@ def _direct_operational_reply(query: str, request: Request | None = None, chat_i
     if _is_first_company_trip_query(query):
         return _first_company_trip_reply()
 
-        try:
-            with get_cursor() as first_cur:
-                first_cur.execute("""
-                    SELECT id, status, passenger_name, origen, destino, fare, created_at,
-                           COALESCE(tracking_driver_name, '') AS driver_name
-                    FROM livi_trips
-                    WHERE created_at IS NOT NULL
-                    ORDER BY created_at ASC, id ASC
-                    LIMIT 1
-                """)
-                first_trip = first_cur.fetchone()
-        except Exception:
-            first_trip = None
-        if not first_trip:
-            return "La base no tiene viajes con fecha registrada; no puedo afirmar cuál fue el primero."
-        return (
-            f"El primer viaje registrado de la empresa fue el viaje {first_trip['id']}: "
-            f"{first_trip['origen']} → {first_trip['destino']}; "
-            f"pasajero={_safe_person_label(first_trip['passenger_name'])}; "
-            f"chofer={first_trip['driver_name'] or 'sin asignar'}; "
-            f"estado={first_trip['status']}; fecha={first_trip['created_at']}."
-        )
     if chat_id and any(token in low for token in ("su último", "su ultimo", "ese viaje", "el anterior", "esa persona", "por qué", "por que", "qué pasó", "que paso", "desde qué", "desde que", "qué le avisaron", "que le avisaron")):
         try:
             context = repo.get_operational_context(chat_id)
@@ -788,15 +766,6 @@ def _direct_operational_reply(query: str, request: Request | None = None, chat_i
                 total_trips = sum(int(row['total']) for row in totals)
                 return "\n".join([f"Resumen de ayer: registré {total_trips} viaje(s), {messages} mensaje(s) y {events} evento(s) operativo(s).", "Estados: " + (", ".join(f"{row['status']}={row['total']}" for row in totals) if totals else "sin viajes registrados")])
 
-                cur.execute("""
-                    SELECT id, status, whatsapp_user, origen, destino, created_at
-                    FROM livi_trips
-                    WHERE created_at AT TIME ZONE 'America/Argentina/Buenos_Aires' >= (CURRENT_TIMESTAMP AT TIME ZONE 'America/Argentina/Buenos_Aires')::date
-                      AND created_at AT TIME ZONE 'America/Argentina/Buenos_Aires' < ((CURRENT_TIMESTAMP AT TIME ZONE 'America/Argentina/Buenos_Aires')::date + INTERVAL '1 day')
-                    ORDER BY created_at DESC, id DESC LIMIT 50
-                """)
-                rows = cur.fetchall()
-                return '\n'.join([f"Encontré {len(rows)} viaje(s) de hoy:"] + [f"- Viaje {row['id']}: {row['status']}; origen del pedido={'WhatsApp' if row['whatsapp_user'] else 'Dashboard/web'}; {row['origen']} → {row['destino']}; fecha={row['created_at']}" for row in rows]) if rows else 'No hay viajes registrados hoy.'
             if 'últimos' in low or 'ultimos' in low or 'último' in low or 'ultimo' in low:
                 amount = 10 if '10' in low else 5 if '5' in low else 1
                 cur.execute("""

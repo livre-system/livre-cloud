@@ -21,7 +21,6 @@ boto3
 twilio
 openai
 pydub
-rapidfuzz
 websockets
 google-genai>=2.18.1
 bcrypt

@@ -87,11 +87,9 @@ Resultado ejecutivo: no hay una llamada MAGIIS activa en ninguno de los cuatro r
 
 Clasificación comprobada en `livre-cloud`:
 
-- **Legado inactivo:** `app/integrations/magiis.py`, `magiis_web.py`, `magiis_crm.py`, `magiis_quotes.py` y `app/memory/magiis.py`. No contienen cliente HTTP ni URLs activas. Sus funciones fallan explícitamente con `RuntimeError` o devuelven estado `disabled`.
-- **Legado inactivo:** `app/crm/sync.py` y `scripts/sync_magiis_crm_once.py`. El script todavía puede ser invocado manualmente, pero `sync_all()` sólo devuelve `disabled`, no abre sesión externa y no modifica snapshots. El endpoint `POST /crm/sync` también responde `410` y no sincroniza.
+- **Retirado el 2026-12-30:** los módulos MAGIIS deshabilitados (`app/integrations/magiis*.py`, `app/memory/magiis.py`, `app/crm/sync.py`), sus scripts y pruebas, y la captura HAR. `POST /crm/sync` sigue respondiendo `410`.
 - **Histórico:** `app/crm/historical_migration.py`, `scripts/historical_crm_backfill.py`, `scripts/historical_crm_dry_run.py`, migraciones `004`, `005`, `006`, `20260911_magiis_crm.sql` y `20260913_magiis_vehicle_owners.sql`, además de tablas/campos `magiis_*`, `source_magiis_id`, `magiis_driver_id` y `vehicle_magiis_id`. Conservan identidad, payloads o planes de migración; no forman parte del request operativo actual. El backfill de producción no fue ejecutado.
-- **Legado inactivo:** `magiis_test.py` y `magiis_web_test.py`. Aunque documentan login, `trip/create` o `simulateAll`, importan funciones que hoy están deshabilitadas; no son parte del arranque ni de los routers incluidos en `app/main.py`. No ejecutarlos.
-- **Histórico:** `docs/magiis-har-endpoints.md`, `1apps.magiis.com.har`, fixtures de tests y `reports/magiis_quotes_audit_2026-09.md`. Son evidencia/contrato histórico, no conexiones.
+- **Histórico:** `docs/magiis-har-endpoints.md`, fixtures de tests y `reports/magiis_quotes_audit_2026-09.md`. Son evidencia/contrato histórico, no conexiones.
 - **Histórico:** `app/integrations/historical_quote.py` conserva nombres, IDs de servicio y perfiles derivados de cotizaciones históricas; la cotización actual lee `livre_quote_profiles` y calcula localmente. No llama a MAGIIS.
 - **Histórico:** `app/crm/router.py` conserva `magiis` en el mensaje de `POST /crm/sync` y en nombres de tablas históricas, pero Operaciones, conductores, pasajeros y viajes consultan PostgreSQL propio (`livre_*`, `livi_trips`) y no clientes externos.
 - **Activo, pero no MAGIIS:** mapas y cotización usan Google Maps, Nominatim/OpenStreetMap y OSRM como fuentes externas autorizadas; el fallback no pasa por MAGIIS. Los viajes operativos entran por `/mobility/*`, LIVI/WhatsApp y CRM, y se persisten en `livi_trips`.
@@ -228,9 +226,6 @@ Las direcciones deben conservar el texto confirmado por el usuario. Las geolocal
 
 No modificar automáticamente integraciones históricas, migraciones o rutas de voz solo porque contengan referencias a MAGIIS. Antes de retirarlas o adaptar su contrato, revisar usos, datos existentes y despliegue. En particular, tratar como sensibles:
 
-- `app/integrations/magiis_web.py`;
-- `app/integrations/magiis.py`;
-- `app/integrations/magiis_crm.py`;
 - `app/voice/elevenlabs_trip.py`;
 - migraciones y columnas históricas de `livi_trips`;
 - configuración y variables de Railway.
@@ -831,3 +826,8 @@ Cuando el dueño pregunte "¿cuándo hicimos un backup?", la respuesta está ac�
 - Eliminar un chofer con viajes lo da de baja (`active = FALSE`) y conserva el historial. Un auto en uso o un propietario con autos no se eliminan.
 - `GET /crm/review` alimenta "Datos a revisar". `DELETE /crm/clients/{id}` sólo quita fichas con teléfono repetido.
 - Este router va antes que `crm/router.py`, cuyo `/crm/{resource}` atrapa todo lo demás.
+
+## Limpieza por etapas
+- Etapa 1 (2026-12-30): se quitó código que nada importa desde `app/main.py` y bloques inalcanzables. Se verificó que `app.openapi()` quede idéntico antes y después; repetir esa comparación en cada etapa.
+- Se conservan las herramientas manuales: `app/backfill_embeddings.py`, `app/seed_calles.py`, `app/crm/historical_migration.py` y `scripts/historical_*`.
+- No guardar capturas HAR, fotos con datos de clientes ni claves en el repositorio.

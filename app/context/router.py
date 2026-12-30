@@ -428,7 +428,6 @@ def synthesize(body: SynthesizeRequest, user: dict = Depends(require_auth)):
 
 def _generate_voice_reply(messages: list) -> str:
     """Misma cadena de respaldo que el chat de texto (app/llm/chain.py)."""
-    from app.llm.factory import get_llm_provider
     return get_llm_provider().generate(messages)
 
 
