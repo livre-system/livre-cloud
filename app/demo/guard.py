@@ -27,7 +27,7 @@ def _check(host: str | None, path: str = "") -> None:
         return
     # Avisos de WhatsApp: los manda la suite real, y sólo a los teléfonos de prueba anotados allá.
     main = urlsplit(os.getenv("LIVRE_DEMO_MAIN_URL", "")).hostname
-    if main and host == main and path in {"/internal/demo/whatsapp", "/internal/demo/testers"}:
+    if main and host == main and path == "/internal/demo/whatsapp":
         return
     if str(host or "").lower() not in ALLOWED_HOSTS:
         raise DemoBlocked(f"Demo: conexión bloqueada a {host}")
