@@ -821,3 +821,7 @@ Cuando el dueño pregunte "¿cuándo hicimos un backup?", la respuesta está ac�
 - `LIVRE_DEMO_ALL=1` en producción deja el número entero (WhatsApp y llamadas) en la demo, sin decir "demo". Para volver a producción: poner `LIVRE_DEMO_ALL=0`; en 3 horas como máximo todos los teléfonos vuelven a la suite real.
 - Los pagos de la demo se aprueban solos; no pasan por Mercado Pago.
 - Nunca copiar datos ni claves de producción a la demo.
+
+## Publicaciones sin corte y control de datos
+- Los dos servidores (real y demo) usan en Railway `healthcheckPath=/ready` y `overlapSeconds=10`: la versión vieja atiende hasta que la nueva responde. No sacarlo; sin eso cada publicación corta el servicio entre 6 y 22 segundos.
+- Al arrancar, `app/maintenance/data_health.py` deja en el registro `[DATOS SALUD]` con cantidades (choferes sin auto, patentes repetidas, viajes colgados). Sólo cuenta; no escribe ni muestra datos de personas.
