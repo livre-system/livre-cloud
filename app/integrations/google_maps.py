@@ -61,6 +61,9 @@ def geocode_address(address: str) -> dict:
     verificable cuando Google no encuentra una dirección local.
     """
     if not GOOGLE_MAPS_API_KEY:
+        found = _from_main_suite("/mobility/geocode", address)
+        if found and "latitude" in found:
+            return {key: found[key] for key in ("latitude", "longitude", "formatted_address") if key in found}
         # Sin Google se usa el mapa abierto, que resuelve las direcciones con altura.
         from app.integrations.nominatim import geocode_address as nominatim_geocode
         try:
@@ -127,10 +130,28 @@ def _geocode_nearby_number(address: str) -> dict | None:
     return None
 
 
+def _from_main_suite(path: str, address: str) -> dict | None:
+    """En la demo: resuelve la dirección con la suite real, que tiene el mapa de Google."""
+    from app import demo
+    base = os.getenv("LIVRE_DEMO_MAIN_URL", "").strip().rstrip("/")
+    if not demo.enabled() or not base:
+        return None
+    import httpx
+    try:
+        response = httpx.get(base + path, params={"address": address}, timeout=8)
+        response.raise_for_status()
+        return response.json()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("geocode_main_suite_error path=%s %s", path, type(exc).__name__)
+        return None
+
+
 def geocode_suggestions(address: str) -> list[dict]:
     """Devuelve candidatos de Google aunque no confirme la altura."""
-    if not GOOGLE_MAPS_API_KEY or not address.strip():
+    if not address.strip():
         return []
+    if not GOOGLE_MAPS_API_KEY:
+        return (_from_main_suite("/mobility/geocode/suggestions", address) or {}).get("suggestions") or []
     import httpx
     query = f"{address}, Bahía Blanca, Buenos Aires, Argentina"
     response = httpx.get(
