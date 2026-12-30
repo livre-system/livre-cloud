@@ -160,6 +160,7 @@ from app.commissions.driver_notices import commission_notice_loop
 from app.demo import enabled as demo_enabled
 from app.demo.simulator import loop as demo_loop
 from app.demo import bridge as demo_bridge
+from app.demo.try_page import router as demo_try_router
 
 _ENABLE_API_DOCS = os.getenv("ENABLE_API_DOCS", "0").strip() == "1"
 app = FastAPI(
@@ -214,6 +215,7 @@ app.add_middleware(
 
 app.include_router(auth_router)
 app.include_router(demo_bridge.router)
+app.include_router(demo_try_router)
 app.include_router(context_router)
 app.include_router(memory_router)
 app.include_router(compiler_router)
