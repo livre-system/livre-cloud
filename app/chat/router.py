@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from typing import Literal
 from fastapi.responses import StreamingResponse, Response
 from app import demo
+from app.chat.admin_lookup import EFFECTIVE_STATUS
 from app.core.jwt import require_auth
 from app.voice.factory import get_voice_provider
 from app.llm.factory import get_llm_provider
@@ -954,25 +955,25 @@ def _get_operational_context(query: str = "") -> str:
                 FROM livi_trips t
                 LEFT JOIN livre_users du ON du.id = t.assigned_driver_user_id
                 ORDER BY t.updated_at DESC NULLS LAST
-                LIMIT 100
+                LIMIT 15
             """)
             recent = cur.fetchall()
-        lines = [f"Estados de viajes: {totals or 'sin datos'}"]
-        for row in recent:
-            lines.append(
-                f"Viaje {row['id']}: estado={row['status'] or 'sin estado'}; "
-                f"origen={row['origen'] or '—'}; destino={row['destino'] or '—'}; "
-                f"servicio={row['service_type_name'] or row['service_type_id'] or '—'}; "
-                f"pago={row['payment_status'] or '—'} / medio={row['payment_method'] or '—'} / proveedor={row['payment_provider'] or '—'}; "
-                f"pagado={row['paid_at'] or '—'}; "
-                f"chofer={row['assigned_driver_name'] or row['tracking_driver_name'] or 'sin asignar'}; "
-                f"tracking={row['tracking_message_status'] or 'no registrado'}; tracking_enviado={row['tracking_message_sent_at'] or 'no'}; "
-                f"patente={row['tracking_plate'] or '—'}; "
-                f"actualizado={row['updated_at'] or row['created_at']}"
-            )
+            lines = [f"Estados de viajes: {totals or 'sin datos'}"]
+            for row in recent:
+                lines.append(
+                    f"Viaje {row['id']}: estado={row['status'] or 'sin estado'}; "
+                    f"origen={row['origen'] or '—'}; destino={row['destino'] or '—'}; "
+                    f"servicio={row['service_type_name'] or row['service_type_id'] or '—'}; "
+                    f"pago={row['payment_status'] or '—'} / medio={row['payment_method'] or '—'} / proveedor={row['payment_provider'] or '—'}; "
+                    f"pagado={row['paid_at'] or '—'}; "
+                    f"chofer={row['assigned_driver_name'] or row['tracking_driver_name'] or 'sin asignar'}; "
+                    f"tracking={row['tracking_message_status'] or 'no registrado'}; tracking_enviado={row['tracking_message_sent_at'] or 'no'}; "
+                    f"patente={row['tracking_plate'] or '—'}; "
+                    f"actualizado={row['updated_at'] or row['created_at']}"
+                )
             cur.execute("""
                 SELECT COUNT(*) AS total,
-                       COUNT(*) FILTER (WHERE status IN ('available','unavailable','out_of_service')) AS operational_accounts
+                       COUNT(*) FILTER (WHERE operational_status IN ('available','unavailable','out_of_service')) AS operational_accounts
                 FROM livre_driver_accounts
             """)
             driver_totals = cur.fetchone() or {}
@@ -980,26 +981,27 @@ def _get_operational_context(query: str = "") -> str:
             message_total = cur.fetchone() or {}
             cur.execute("SELECT COUNT(*) AS total FROM livre_crm_commissions")
             commission_total = cur.fetchone() or {}
-            cur.execute("""
-                SELECT u.name, u.username, a.operational_status, a.active
+            cur.execute(f"""
+                SELECT u.name, u.username, {EFFECTIVE_STATUS} AS operational_status, a.active
                 FROM livre_driver_accounts a
                 JOIN livre_users u ON u.id = a.user_id
+                WHERE a.active AND a.location_updated_at >= NOW() - INTERVAL '1 day'
                 ORDER BY u.name NULLS LAST
-                LIMIT 250
+                LIMIT 60
             """)
             drivers = cur.fetchall()
             cur.execute("""
                 SELECT trip_id, event_type, actor_role, new_status, created_at, metadata
                 FROM livre_trip_audit_events
                 ORDER BY created_at DESC, id DESC
-                LIMIT 40
+                LIMIT 15
             """)
             audit_events = cur.fetchall()
             cur.execute("""
                 SELECT trip_id, channel, sender_role, body, created_at
                 FROM livre_trip_messages
                 ORDER BY created_at DESC, id DESC
-                LIMIT 40
+                LIMIT 15
             """)
             trip_messages = cur.fetchall()
             cur.execute("""
@@ -1007,7 +1009,7 @@ def _get_operational_context(query: str = "") -> str:
                 FROM livi_trips
                 WHERE status IN ('assigned', 'arriving', 'in_progress')
                   AND updated_at < NOW() - INTERVAL '15 minutes'
-                ORDER BY updated_at ASC LIMIT 40
+                ORDER BY updated_at ASC LIMIT 15
             """)
             anomalies = cur.fetchall()
             matched_trips = []
@@ -1032,6 +1034,7 @@ def _get_operational_context(query: str = "") -> str:
                     lines.append("Consulta temporal: " + ("primer viaje registrado" if wants_first else "último viaje registrado"))
                     lines.append(f"Viaje encontrado: id={anchor['id']}; fecha={anchor['created_at']}; estado={anchor['status'] or 'sin estado'}; pasajero={anchor['passenger_name'] or '—'}; origen={anchor['origen'] or '—'}; destino={anchor['destino'] or '—'}; chofer={anchor['driver_name'] or 'sin asignar'}; tarifa={anchor['fare'] or '—'}")
             if search_text and not (wants_first or wants_last):
+                term = f"%{search_text}%"
                 cur.execute("""
                     SELECT t.id, t.status, t.passenger_name, t.whatsapp_user, t.origen, t.destino,
                            t.assigned_driver_user_id, COALESCE(du.name, t.tracking_driver_name) AS driver_name,
@@ -1041,21 +1044,21 @@ def _get_operational_context(query: str = "") -> str:
                     WHERE CAST(t.id AS TEXT) ILIKE %s OR COALESCE(t.passenger_name, '') ILIKE %s
                        OR COALESCE(t.whatsapp_user, '') ILIKE %s OR t.origen ILIKE %s OR t.destino ILIKE %s
                        OR COALESCE(du.name, '') ILIKE %s
-                    ORDER BY t.updated_at DESC NULLS LAST LIMIT 25
+                    ORDER BY t.updated_at DESC NULLS LAST LIMIT 10
                 """, [term] * 6)
                 matched_trips = cur.fetchall()
-                cur.execute("""
-                    SELECT u.name, u.username, a.operational_status, a.active
+                cur.execute(f"""
+                    SELECT u.name, u.username, {EFFECTIVE_STATUS} AS operational_status, a.active
                     FROM livre_driver_accounts a JOIN livre_users u ON u.id = a.user_id
                     WHERE u.name ILIKE %s OR u.username ILIKE %s
-                    ORDER BY u.name LIMIT 25
+                    ORDER BY u.name LIMIT 10
                 """, [term, term])
                 matched_drivers = cur.fetchall()
                 cur.execute("""
                     SELECT id, first_name, last_name, phone, whatsapp_user
                     FROM livre_crm_passengers
                     WHERE first_name ILIKE %s OR last_name ILIKE %s OR phone ILIKE %s OR whatsapp_user ILIKE %s
-                    ORDER BY id DESC LIMIT 25
+                    ORDER BY id DESC LIMIT 10
                 """, [term] * 4)
                 matched_passengers = cur.fetchall()
                 trip_ids = {int(row['id']) for row in matched_trips if row.get('id') is not None}
@@ -1077,7 +1080,7 @@ def _get_operational_context(query: str = "") -> str:
                     """, (ids,))
                     detail_messages = cur.fetchall()
         lines.insert(1, f"Choferes registrados: {driver_totals.get('total', 0)}; mensajes: {message_total.get('total', 0)}; registros de comisiones: {commission_total.get('total', 0)}")
-        lines.append("Directorio de choferes:")
+        lines.append("Choferes conectados en el último día:")
         lines.extend(f"- {driver['name'] or driver['username'] or 'Sin nombre'}; estado={driver['operational_status'] or 'sin estado'}; activo={driver['active']}" for driver in drivers)
         lines.append("Historial reciente de eventos:")
         lines.extend(f"- viaje={event['trip_id']}; evento={event['event_type']}; actor={event['actor_role'] or '—'}; estado={event['new_status'] or '—'}; fecha={event['created_at']}; detalle={event['metadata'] or {}}" for event in audit_events)
@@ -1095,7 +1098,7 @@ def _get_operational_context(query: str = "") -> str:
             lines.append("Línea temporal de los viajes encontrados:")
             lines.extend(f"- viaje={event['trip_id']}; {event['created_at']}; {event['event_type']}; {event['previous_status'] or '—'}→{event['new_status'] or '—'}; actor={event['actor_role'] or '—'}; detalle={event['metadata'] or {}}" for event in detail_events)
             lines.extend(f"- viaje={message['trip_id']}; {message['created_at']}; {message['channel']}; {message['sender_role']}: {str(message['body'] or '')[:500]}" for message in detail_messages)
-        return "\n".join(lines)
+        return "\n".join(lines)[:15000]
     except Exception as exc:
         import logging
         logging.getLogger(__name__).warning("No se pudo cargar contexto operacional: %s", exc)
