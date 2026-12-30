@@ -1,7 +1,9 @@
 """Puente entre la suite real y la demo para usar el MISMO número de WhatsApp y de teléfono.
 
 En la suite real (este código corre allá):
-- LIVRE_DEMO_TESTERS: teléfonos de prueba, separados por coma. Sin esa variable no hace nada.
+- Los teléfonos de prueba se anotan solos en la página /probar de la demo (con la clave de la demo)
+  y quedan TESTER_HOURS horas. LIVRE_DEMO_TESTERS agrega teléfonos fijos, separados por coma.
+  Sin teléfonos anotados no hace nada.
 - Cuando escribe o llama uno de esos teléfonos, sus herramientas las atiende el servidor de la demo.
 - Para cualquier otra persona nada cambia. Un teléfono de prueba nunca cae en la suite real:
   si la demo no responde, se le avisa.
@@ -16,6 +18,7 @@ import json
 import logging
 import os
 import re
+import time
 from collections import OrderedDict
 
 import httpx
@@ -23,6 +26,7 @@ from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 
 from app import demo
+from app.core.database import get_cursor
 
 log = logging.getLogger("uvicorn.error")
 router = APIRouter(prefix="/internal/demo", tags=["demo-bridge"])
@@ -33,7 +37,9 @@ PATHS = {"/elevenlabs/" + name for name in (
     "passenger-trip-check", "passenger-name", "passenger-message", "passenger-add-stop",
 )}
 OFFLINE = "La demostración no está disponible en este momento. Probá de nuevo en unos minutos."
-_verdicts: OrderedDict[str, str] = OrderedDict()  # conversación -> teléfono de prueba, o "" si no es
+TESTER_HOURS = 24
+_verdicts: OrderedDict[tuple, str] = OrderedDict()  # (conversación, anotados) -> teléfono de prueba, o "" si no es
+_registered: tuple[float, frozenset] = (0.0, frozenset())
 
 
 def _digits(value) -> str:
@@ -44,9 +50,25 @@ def _same(given: str, expected: str) -> bool:
     return bool(expected) and hmac.compare_digest(given.encode(), expected.encode())
 
 
-def testers() -> set[str]:
+def _registered_testers() -> frozenset:
+    """Anotados en la página de la demo. Se relee cada 20 s; si la base falla, vale lo último leído."""
+    global _registered
+    if time.monotonic() - _registered[0] < 20 and _registered[0]:
+        return _registered[1]
+    try:
+        with get_cursor() as cur:
+            cur.execute("SELECT phone FROM livre_demo_testers WHERE expires_at > NOW()")
+            phones = frozenset(row["phone"] for row in cur.fetchall())
+    except Exception as exc:  # noqa: BLE001
+        log.warning("[PUENTE DEMO] no se pudo leer la lista: %s", type(exc).__name__)
+        phones = _registered[1]
+    _registered = (time.monotonic(), phones)
+    return phones
+
+
+def testers() -> frozenset:
     numbers = (_digits(item) for item in os.getenv("LIVRE_DEMO_TESTERS", "").split(","))
-    return {number[-10:] for number in numbers if len(number) >= 10}
+    return frozenset(number[-10:] for number in numbers if len(number) >= 10) | _registered_testers()
 
 
 def _secret() -> str:
@@ -57,8 +79,12 @@ def _demo_url() -> str:
     return os.getenv("LIVRE_DEMO_URL", "").strip().rstrip("/")
 
 
+def _configured() -> bool:
+    return bool(not demo.enabled() and _secret() and _demo_url())
+
+
 def active() -> bool:
-    return bool(not demo.enabled() and _secret() and _demo_url() and testers())
+    return _configured() and bool(testers())
 
 
 def is_tester(*values) -> bool:
@@ -71,8 +97,9 @@ def _tester_phone(body: dict, headers, path: str) -> str:
     from app.voice.elevenlabs_trip import _conversation_id_from, _is_business_id, resolve_passenger
 
     conversation_id = _conversation_id_from(body, headers)
-    if conversation_id and conversation_id in _verdicts:
-        return _verdicts[conversation_id]
+    key = (conversation_id, testers())
+    if conversation_id and key in _verdicts:
+        return _verdicts[key]
     if path.endswith(("/initiation", "/conversation-init")):
         nodes = (body, body.get("parameters") or {}, body.get("data") or {})
         values = [node.get(key) for node in nodes for key in ("caller_id", "system__caller_id", "whatsapp_user")]
@@ -87,7 +114,7 @@ def _tester_phone(body: dict, headers, path: str) -> str:
         candidates = [phone, user]
     found = next((_digits(value) for value in candidates if is_tester(value)), "")
     if conversation_id and candidates:
-        _verdicts[conversation_id] = found
+        _verdicts[key] = found
         while len(_verdicts) > 2000:
             _verdicts.popitem(last=False)
     return found
@@ -95,9 +122,11 @@ def _tester_phone(body: dict, headers, path: str) -> str:
 
 async def divert(request: Request) -> Response | None:
     """Respuesta de la demo si quien escribe es un teléfono de prueba; None para todos los demás."""
-    if request.method != "POST" or request.url.path not in PATHS or not active():
+    if request.method != "POST" or request.url.path not in PATHS or not _configured():
         return None
     try:
+        if not await asyncio.to_thread(active):
+            return None
         body = json.loads((await request.body()).decode("utf-8") or "{}")
         phone = await asyncio.to_thread(_tester_phone, body, request.headers, request.url.path)
     except Exception as exc:  # noqa: BLE001  ante la duda, atiende la suite real como siempre
@@ -166,6 +195,29 @@ def relay_whatsapp(kind: str, recipient: str, params: list) -> httpx.Response:
         raise RuntimeError("Demo: avisos de WhatsApp sin configurar")
     return httpx.post(f"{base}/internal/demo/whatsapp", headers={"x-livre-demo-relay": _secret()},
                       json={"kind": kind, "recipient": recipient, "template_params": params}, timeout=30)
+
+
+@router.post("/testers")
+def add_tester(payload: dict, x_livre_demo_relay: str = Header(default="")):
+    """En la suite real: anota un teléfono de prueba (lo pide la página /probar de la demo)."""
+    global _registered
+    if not _configured() or not _same(x_livre_demo_relay, _secret()):
+        raise HTTPException(status_code=404, detail="Not Found")
+    phone = _digits(payload.get("phone"))[-10:]
+    if len(phone) != 10:
+        raise HTTPException(status_code=422, detail="El teléfono no es válido")
+    from app.voice.elevenlabs_trip import _get_open_trip_for_passenger
+    if not payload.get("remove") and _get_open_trip_for_passenger(phone, phone):
+        raise HTTPException(status_code=409, detail="Ese teléfono tiene un viaje real en curso. Probá cuando termine.")
+    with get_cursor() as cur:
+        if payload.get("remove"):
+            cur.execute("DELETE FROM livre_demo_testers WHERE phone = %s", (phone,))
+        else:
+            cur.execute(
+                """INSERT INTO livre_demo_testers (phone, expires_at) VALUES (%s, NOW() + make_interval(hours => %s))
+                   ON CONFLICT (phone) DO UPDATE SET expires_at = EXCLUDED.expires_at""", (phone, TESTER_HOURS))
+    _registered = (0.0, _registered[1])
+    return {"ok": True, "hours": TESTER_HOURS}
 
 
 @router.post("/whatsapp")
