@@ -172,7 +172,8 @@ def geocode_suggestions(address: str) -> list[dict]:
             "latitude": float(location["lat"]),
             "longitude": float(location["lng"]),
             "formatted_address": result.get("formatted_address", address.strip()),
-            "label": _short_label(parts.get("route"), parts.get("street_number"), parts.get("locality") or parts.get("sublocality")),
+            "label": _short_label(parts.get("route"), parts.get("street_number"), parts.get("locality") or parts.get("sublocality"))
+            or _label_with_number(result.get("formatted_address"), parts.get("locality")),
             "placeId": result.get("place_id"),
         })
     if not output:
@@ -215,6 +216,14 @@ def _short_label(road: str | None, number: str | None, city: str | None) -> str 
         return None
     street = f"{road} {number}".strip() if number else road
     return f"{street}, {city or 'Bahía Blanca'}"
+
+
+def _label_with_number(formatted: str | None, city: str | None) -> str | None:
+    """«Brown, 1700, B8000 Bahía Blanca»: Google a veces separa la altura; sin esto se perdía."""
+    parts = [part.strip() for part in str(formatted or "").split(",")]
+    if len(parts) >= 3 and parts[0] and parts[1].isdigit():
+        return _short_label(parts[0], parts[1], city)
+    return None
 
 
 def route_distance_km(origin: dict, destination: dict) -> float:
