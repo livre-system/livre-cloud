@@ -126,12 +126,16 @@ async def lifespan(app: FastAPI):
     if os.getenv("OUTBOX_WORKER_ENABLED", "true").lower() == "true":
         outbox_task = asyncio.create_task(_outbox_loop())
     commission_task = asyncio.create_task(commission_notice_loop())
+    demo_task = asyncio.create_task(demo_loop()) if demo_enabled() else None
     try:
         yield
     finally:
         if outbox_task is not None:
             outbox_task.cancel()
             await asyncio.gather(outbox_task, return_exceptions=True)
+        if demo_task is not None:
+            demo_task.cancel()
+            await asyncio.gather(demo_task, return_exceptions=True)
         commission_task.cancel()
         await asyncio.gather(commission_task, return_exceptions=True)
 
@@ -153,6 +157,8 @@ from app.passenger.router import router as passenger_account_router
 from app.passenger.wallet import router as passenger_wallet_router
 from app.passenger.otp import router as passenger_otp_router
 from app.commissions.driver_notices import commission_notice_loop
+from app.demo import enabled as demo_enabled
+from app.demo.simulator import loop as demo_loop
 
 _ENABLE_API_DOCS = os.getenv("ENABLE_API_DOCS", "0").strip() == "1"
 app = FastAPI(
@@ -194,6 +200,8 @@ app.add_middleware(
         "https://livre-conductor-production.up.railway.app",
         "https://livre-pasajeros-production.up.railway.app",
         "https://livre-system.github.io",
+        # Otras instalaciones de la suite (por ejemplo la demo) declaran acá sus direcciones.
+        *[o.strip() for o in os.getenv("EXTRA_CORS_ORIGINS", "").split(",") if o.strip()],
     ],
     allow_origin_regex=r"https://livre-conductor(?:-[a-z0-9-]+)?\.vercel\.app",
     allow_credentials=True,

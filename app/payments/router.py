@@ -19,6 +19,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from app.core.database import get_cursor
 from app.core.jwt import require_auth
 from app.core.rate_limit import payment_action_limiter
+from app.demo import enabled as demo_enabled
+from app.demo.payments import demo_trip_payment
 from app.integrations.historical_quote import apply_commercial_discount
 from app.voice.elevenlabs_trip import (
     _get_whatsapp_quote,
@@ -246,6 +248,8 @@ def trip_mp_link(payload: dict, request: Request):
     token = str(payload.get("tracking_token") or "").strip()
     if not token:
         raise HTTPException(status_code=422, detail="Falta el viaje")
+    if demo_enabled():
+        return demo_trip_payment(token)
     _access_token()
     with get_cursor() as cur:
         cur.execute(
