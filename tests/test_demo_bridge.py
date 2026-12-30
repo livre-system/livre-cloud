@@ -52,21 +52,32 @@ def test_numeros_se_comparan_por_los_ultimos_diez_digitos(monkeypatch):
     assert bridge.is_tester("+5492915550001") and not bridge.is_tester("", None, "5492915550002")
 
 
-def test_anotar_telefonos_exige_la_clave_del_puente(monkeypatch):
-    import pytest
-    from fastapi import HTTPException
+def _said(monkeypatch, *messages):
+    class Reply:
+        def raise_for_status(self): pass
+        def json(self): return {"transcript": [{"role": "agent", "message": "demo"}] + [{"role": "user", "message": m} for m in messages]}
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "k")
+    monkeypatch.setattr(bridge.httpx, "get", lambda *a, **k: Reply())
+
+
+def test_la_palabra_demo_anota_y_desvia(monkeypatch):
     _configure(monkeypatch)
-    for secret in ("", "otra", "ñ"):
-        with pytest.raises(HTTPException) as error:
-            bridge.add_tester({"phone": "2915550003"}, x_livre_demo_relay=secret)
-        assert error.value.status_code == 404
+    added = []
+    monkeypatch.setattr(bridge, "_add_tester", lambda phone: added.append(phone) or True)
+    monkeypatch.setattr("app.voice.elevenlabs_trip.resolve_passenger", lambda body, headers=None: ("5492915559999", "+5492915559999", "conv_1"))
+    _said(monkeypatch, "Hola, quiero pedir un viaje de demo")
+    assert bridge._tester_phone({"conversation_id": "conv_1"}, {}, "/elevenlabs/quote") == "5492915559999" and added
 
 
-def test_la_pagina_probar_no_existe_en_la_suite_real(monkeypatch):
-    import pytest
-    from fastapi import HTTPException
-    from app.demo import try_page
-    monkeypatch.delenv("LIVRE_DEMO", raising=False)
-    with pytest.raises(HTTPException) as error:
-        try_page.try_page()
-    assert error.value.status_code == 404
+def test_sin_la_palabra_queda_en_la_real(monkeypatch):
+    _configure(monkeypatch)
+    monkeypatch.setattr(bridge, "_add_tester", lambda phone: (_ for _ in ()).throw(AssertionError))
+    monkeypatch.setattr("app.voice.elevenlabs_trip.resolve_passenger", lambda body, headers=None: ("5492915559999", "+5492915559999", "conv_2"))
+    _said(monkeypatch, "Hola, un auto a Alsina 65", "¿hay mucha demora?")
+    assert bridge._tester_phone({"conversation_id": "conv_2"}, {}, "/elevenlabs/quote") == ""
+
+
+def test_la_palabra_puede_llegar_despues_si_la_charla_estaba_vacia(monkeypatch):
+    _configure(monkeypatch)
+    _said(monkeypatch)
+    assert bridge._said_demo("conv_3") is None

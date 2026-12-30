@@ -1,9 +1,8 @@
 """Puente entre la suite real y la demo para usar el MISMO número de WhatsApp y de teléfono.
 
 En la suite real (este código corre allá):
-- Los teléfonos de prueba se anotan solos en la página /probar de la demo (con la clave de la demo)
-  y quedan TESTER_HOURS horas. LIVRE_DEMO_TESTERS agrega teléfonos fijos, separados por coma.
-  Sin teléfonos anotados no hace nada.
+- Quien dice la palabra "demo" al empezar el chat o la llamada queda anotado TESTER_HOURS horas y lo
+  atiende la demo. LIVRE_DEMO_TESTERS agrega teléfonos fijos, separados por coma.
 - Cuando escribe o llama uno de esos teléfonos, sus herramientas las atiende el servidor de la demo.
 - Para cualquier otra persona nada cambia. Un teléfono de prueba nunca cae en la suite real:
   si la demo no responde, se le avisa.
@@ -37,7 +36,8 @@ PATHS = {"/elevenlabs/" + name for name in (
     "passenger-trip-check", "passenger-name", "passenger-message", "passenger-add-stop",
 )}
 OFFLINE = "La demostración no está disponible en este momento. Probá de nuevo en unos minutos."
-TESTER_HOURS = 24
+TESTER_HOURS = 3
+DEMO_WORD = re.compile(r"\bdemo(straci[oó]n)?\b", re.IGNORECASE)
 _verdicts: OrderedDict[tuple, str] = OrderedDict()  # (conversación, anotados) -> teléfono de prueba, o "" si no es
 _registered: tuple[float, frozenset] = (0.0, frozenset())
 
@@ -92,6 +92,38 @@ def is_tester(*values) -> bool:
     return any(len(_digits(value)) >= 10 and _digits(value)[-10:] in known for value in values)
 
 
+def _said_demo(conversation_id: str) -> bool | None:
+    """True si la persona dijo "demo" en esta conversación; None si todavía no se pudo saber."""
+    api_key = os.getenv("ELEVENLABS_API_KEY", "")
+    if not api_key or not conversation_id.startswith("conv_"):
+        return None
+    try:
+        response = httpx.get(f"https://api.elevenlabs.io/v1/convai/conversations/{conversation_id}",
+                             headers={"xi-api-key": api_key}, timeout=5)
+        response.raise_for_status()
+        said = [str(turn.get("message") or "") for turn in response.json().get("transcript") or [] if turn.get("role") == "user"]
+    except (httpx.HTTPError, ValueError, AttributeError) as exc:
+        log.warning("[PUENTE DEMO] no se pudo leer la conversación: %s", type(exc).__name__)
+        return None
+    return any(DEMO_WORD.search(message) for message in said) if any(said) else None
+
+
+def _add_tester(phone: str) -> bool:
+    """Anota el teléfono, salvo que tenga un viaje real en curso."""
+    global _registered
+    from app.voice.elevenlabs_trip import _get_open_trip_for_passenger
+    phone = _digits(phone)[-10:]
+    if len(phone) != 10 or _get_open_trip_for_passenger(phone, phone):
+        return False
+    with get_cursor() as cur:
+        cur.execute(
+            """INSERT INTO livre_demo_testers (phone, expires_at) VALUES (%s, NOW() + make_interval(hours => %s))
+               ON CONFLICT (phone) DO UPDATE SET expires_at = EXCLUDED.expires_at""", (phone, TESTER_HOURS))
+    _registered = (0.0, _registered[1])
+    log.info("[PUENTE DEMO] teléfono anotado por %s horas", TESTER_HOURS)
+    return True
+
+
 def _tester_phone(body: dict, headers, path: str) -> str:
     """Teléfono de prueba que originó el pedido, o vacío. Usa la misma identificación que la suite real."""
     from app.voice.elevenlabs_trip import _conversation_id_from, _is_business_id, resolve_passenger
@@ -113,7 +145,14 @@ def _tester_phone(body: dict, headers, path: str) -> str:
         user, phone, _ = resolve_passenger(body, headers)
         candidates = [phone, user]
     found = next((_digits(value) for value in candidates if is_tester(value)), "")
-    if conversation_id and candidates:
+    known = True
+    if not found and not path.endswith(("/initiation", "/conversation-init")):
+        phone = next((_digits(value) for value in candidates if len(_digits(value)) >= 10), "")
+        said = _said_demo(conversation_id) if phone else None
+        known = said is not None
+        if said and _add_tester(phone):
+            found, key = phone, (conversation_id, testers())
+    if conversation_id and candidates and known:
         _verdicts[key] = found
         while len(_verdicts) > 2000:
             _verdicts.popitem(last=False)
@@ -125,8 +164,6 @@ async def divert(request: Request) -> Response | None:
     if request.method != "POST" or request.url.path not in PATHS or not _configured():
         return None
     try:
-        if not await asyncio.to_thread(active):
-            return None
         body = json.loads((await request.body()).decode("utf-8") or "{}")
         phone = await asyncio.to_thread(_tester_phone, body, request.headers, request.url.path)
     except Exception as exc:  # noqa: BLE001  ante la duda, atiende la suite real como siempre
@@ -195,29 +232,6 @@ def relay_whatsapp(kind: str, recipient: str, params: list) -> httpx.Response:
         raise RuntimeError("Demo: avisos de WhatsApp sin configurar")
     return httpx.post(f"{base}/internal/demo/whatsapp", headers={"x-livre-demo-relay": _secret()},
                       json={"kind": kind, "recipient": recipient, "template_params": params}, timeout=30)
-
-
-@router.post("/testers")
-def add_tester(payload: dict, x_livre_demo_relay: str = Header(default="")):
-    """En la suite real: anota un teléfono de prueba (lo pide la página /probar de la demo)."""
-    global _registered
-    if not _configured() or not _same(x_livre_demo_relay, _secret()):
-        raise HTTPException(status_code=404, detail="Not Found")
-    phone = _digits(payload.get("phone"))[-10:]
-    if len(phone) != 10:
-        raise HTTPException(status_code=422, detail="El teléfono no es válido")
-    from app.voice.elevenlabs_trip import _get_open_trip_for_passenger
-    if not payload.get("remove") and _get_open_trip_for_passenger(phone, phone):
-        raise HTTPException(status_code=409, detail="Ese teléfono tiene un viaje real en curso. Probá cuando termine.")
-    with get_cursor() as cur:
-        if payload.get("remove"):
-            cur.execute("DELETE FROM livre_demo_testers WHERE phone = %s", (phone,))
-        else:
-            cur.execute(
-                """INSERT INTO livre_demo_testers (phone, expires_at) VALUES (%s, NOW() + make_interval(hours => %s))
-                   ON CONFLICT (phone) DO UPDATE SET expires_at = EXCLUDED.expires_at""", (phone, TESTER_HOURS))
-    _registered = (0.0, _registered[1])
-    return {"ok": True, "hours": TESTER_HOURS}
 
 
 @router.post("/whatsapp")
