@@ -1227,11 +1227,24 @@ def relationship_audit(user: dict = Depends(_require_crm_operator), cur=Depends(
 
 @router.delete("/drivers/{driver_user_id}")
 def delete_live_driver(driver_user_id: str, user: dict = Depends(_require_crm_operator), cur=Depends(get_cursor_dep)):
-    cur.execute("DELETE FROM livre_users WHERE id = %s RETURNING id", (str(driver_user_id),))
-    row = cur.fetchone()
-    if not row:
+    """Con viajes hechos se da de baja y conserva el historial; sin viajes se borra."""
+    driver_id = str(driver_user_id)
+    cur.execute("SELECT 1 FROM livre_driver_accounts WHERE user_id = %s AND active FOR UPDATE", (driver_id,))
+    if not cur.fetchone():
         raise HTTPException(status_code=404, detail="Chofer no encontrado en Livre Cloud")
-    return {"id": row["id"], "deleted": True, "source": "livre-cloud"}
+    cur.execute("SELECT 1 FROM livi_trips WHERE assigned_driver_user_id = %s AND status IN ('assigned', 'arriving', 'in_progress') LIMIT 1", (driver_id,))
+    if cur.fetchone():
+        raise HTTPException(status_code=409, detail="Este chofer tiene un viaje en curso. Finalizalo o cancelalo antes de eliminarlo")
+    cur.execute("SELECT 1 FROM livi_trips WHERE assigned_driver_user_id = %s LIMIT 1", (driver_id,))
+    has_trips = cur.fetchone() is not None
+    if has_trips:
+        # Se conserva el vínculo con el vehículo: de ahí sale la comisión de los viajes ya hechos.
+        cur.execute("UPDATE livre_driver_accounts SET active = FALSE, updated_at = NOW() WHERE user_id = %s", (driver_id,))
+        cur.execute("UPDATE livre_driver_device_sessions SET active = FALSE, revoked_at = NOW() WHERE user_id = %s AND active", (driver_id,))
+    else:
+        cur.execute("DELETE FROM livre_vehicle_driver_assignments WHERE driver_user_id = %s", (driver_id,))
+        cur.execute("DELETE FROM livre_users WHERE id = %s", (driver_id,))
+    return {"id": driver_id, "deleted": True, "historyKept": has_trips, "source": "livre-cloud"}
 
 
 @router.get("/drivers/{driver_user_id}/detail")
@@ -1652,7 +1665,7 @@ def live_passenger(passenger_id: int, user: dict = Depends(_require_crm_operator
     row = cur.fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="Cliente no encontrado en Livre Cloud")
-    return {"id": row["id"], "firstName": row["first_name"], "lastName": row["last_name"], "email": row["email"], "phone": row["phone"], "whatsappUser": row["whatsapp_user"], "country": row["country"], **(row["raw_payload"] or {}), "source": "livre-cloud"}
+    return {**(row["raw_payload"] or {}), "id": row["id"], "firstName": row["first_name"], "lastName": row["last_name"], "email": row["email"], "phone": row["phone"], "whatsappUser": row["whatsapp_user"], "country": row["country"], "source": "livre-cloud"}
 
 
 @router.put("/travels/{travel_id}/cancel")
@@ -1740,7 +1753,8 @@ def create_live_driver(payload: dict = Body(...), user: dict = Depends(_require_
     if cur.fetchone():
         raise HTTPException(status_code=409, detail="Ya existe un usuario con ese email")
     driver_id = str(uuid.uuid4())
-    password_hash = bcrypt.hashpw(secrets.token_urlsafe(24).encode(), bcrypt.gensalt()).decode()
+    from app.crm.edit_router import app_password, assign_vehicle
+    password_hash = app_password(payload.pop("password", None) or secrets.token_urlsafe(24))
     cur.execute("INSERT INTO livre_users (id, username, email, name, password_hash) VALUES (%s,%s,%s,%s,%s) RETURNING id, username, email, name", (driver_id, email, email, f"{first_name} {last_name}", password_hash))
     created = dict(cur.fetchone())
     cur.execute("INSERT INTO livre_driver_accounts (user_id, active) VALUES (%s, TRUE)", (driver_id,))
@@ -1759,6 +1773,8 @@ def create_live_driver(payload: dict = Body(...), user: dict = Depends(_require_
          json.dumps(payload.get("languages") or []), json.dumps(payload.get("driverSchedule") or []),
          json.dumps(payload.get("paymentSettings") or []), json.dumps(payload.get("vehicles") or []),
          json.dumps(payload.get("documents") or []), payload.get("driverImage"), json.dumps(payload)))
+    if payload.get("vehicleId"):
+        assign_vehicle(cur, driver_id, int(payload["vehicleId"]))
     return {**created, "source": "livre-cloud", "operational_status": "unavailable"}
 
 
@@ -1827,6 +1843,11 @@ def update_live_vehicle_owner(owner_id: int, payload: dict = Body(...), user: di
 
 @router.delete("/vehicle-owners/{owner_id}")
 def delete_live_vehicle_owner(owner_id: int, user: dict = Depends(_require_crm_operator), cur=Depends(get_cursor_dep)):
+    cur.execute("SELECT count(*) AS n FROM livre_crm_vehicles WHERE owner_id = %s", (owner_id,))
+    vehicles = cur.fetchone()["n"]
+    if vehicles:
+        raise HTTPException(status_code=409, detail=f"Tiene {vehicles} vehículo(s). Cambiales el propietario desde Vehículos antes de eliminarlo")
+    cur.execute("UPDATE livre_vehicle_driver_assignments SET owner_id = NULL WHERE owner_id = %s", (owner_id,))
     cur.execute("DELETE FROM livre_crm_vehicle_owners WHERE id = %s RETURNING id", (owner_id,))
     row = cur.fetchone()
     if not row:
@@ -1845,11 +1866,20 @@ def live_vehicle_detail(vehicle_id: int, user: dict = Depends(_require_crm_opera
 
 @router.delete("/vehicles/{vehicle_id}")
 def delete_live_vehicle(vehicle_id: int, user: dict = Depends(_require_crm_operator), cur=Depends(get_cursor_dep)):
-    cur.execute("DELETE FROM livre_crm_vehicles WHERE id = %s RETURNING id", (vehicle_id,))
+    cur.execute("SELECT plate FROM livre_crm_vehicles WHERE id = %s FOR UPDATE", (vehicle_id,))
     row = cur.fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="Vehículo no encontrado en Livre Cloud")
-    return {"id": row["id"], "deleted": True, "source": "livre-cloud"}
+    cur.execute("""SELECT count(DISTINCT a.user_id) AS n FROM livre_driver_accounts a
+                    WHERE a.active AND (EXISTS (SELECT 1 FROM livre_driver_vehicles d WHERE d.driver_user_id = a.user_id AND UPPER(d.vehicle_label) = UPPER(%s))
+                       OR EXISTS (SELECT 1 FROM livre_vehicle_driver_assignments x WHERE x.driver_user_id = a.user_id AND x.active AND x.vehicle_id = %s))""",
+                (row["plate"], vehicle_id))
+    drivers = cur.fetchone()["n"]
+    if drivers:
+        raise HTTPException(status_code=409, detail=f"Lo usan {drivers} chofer(es). Cambiales el vehículo desde Choferes antes de eliminarlo")
+    cur.execute("DELETE FROM livre_vehicle_driver_assignments WHERE vehicle_id = %s", (vehicle_id,))
+    cur.execute("DELETE FROM livre_crm_vehicles WHERE id = %s", (vehicle_id,))
+    return {"id": vehicle_id, "deleted": True, "source": "livre-cloud"}
 
 
 @router.put("/vehicles/{vehicle_id}")
@@ -1858,6 +1888,24 @@ def update_live_vehicle(vehicle_id: int, payload: dict = Body(...), user: dict =
     normalized = {"plate": card.get("plate") or card.get("domain"), "brand": card.get("brand") or card.get("mark"), "model": card.get("model"), "year": card.get("year") or card.get("yearOfVehicle"), "color": card.get("color"), "chassis": card.get("chassis"), "motor": card.get("motor"), "vehicleType": card.get("vehicleType") or card.get("vehicleTypeId") or card.get("type"), "ownerId": payload.get("ownerId") or payload.get("vehicleOwnerId"), "imageUrl": payload.get("imageUrl") or payload.get("photo")}
     if any(not str(normalized.get(key) or "").strip() for key in ("plate", "brand", "model", "year", "color", "vehicleType")):
         raise HTTPException(status_code=422, detail="Patente, marca, modelo, año, color y tipo son obligatorios")
+    cur.execute("SELECT plate, owner_id, image_url, raw_payload FROM livre_crm_vehicles WHERE id = %s FOR UPDATE", (vehicle_id,))
+    current = cur.fetchone()
+    if not current:
+        raise HTTPException(status_code=404, detail="Vehículo no encontrado en Livre Cloud")
+    plate = str(normalized["plate"]).strip().upper()
+    cur.execute("SELECT 1 FROM livre_crm_vehicles WHERE UPPER(plate) = %s AND id <> %s", (plate, vehicle_id))
+    if cur.fetchone():
+        raise HTTPException(status_code=409, detail="Ya existe un vehículo con esa patente")
+    # Lo que el formulario no manda se conserva: propietario, foto y datos importados.
+    if "ownerId" not in payload and "vehicleOwnerId" not in payload:
+        normalized["ownerId"] = current["owner_id"]
+    normalized["imageUrl"] = normalized["imageUrl"] or current["image_url"]
+    previous = current["raw_payload"] or {}
+    payload = {**previous, **{key: value for key, value in payload.items() if value is not None}}
+    if isinstance(payload.get("identificationCard"), dict):
+        payload["identificationCard"] = {**(previous.get("identificationCard") or {}), **payload["identificationCard"]}
+    if plate != current["plate"]:
+        cur.execute("UPDATE livre_driver_vehicles SET vehicle_label = %s, updated_at = updated_at WHERE UPPER(vehicle_label) = UPPER(%s)", (plate, current["plate"]))
     cur.execute("""UPDATE livre_crm_vehicles SET plate=%s, brand=%s, model=%s, year=%s, color=%s, chassis=%s, motor=%s, vehicle_type=%s, owner_id=%s, image_url=%s, raw_payload=%s::jsonb, updated_at=now() WHERE id=%s RETURNING *""",
                 (str(normalized["plate"]).strip().upper(), str(normalized["brand"]).strip(), str(normalized["model"]).strip(), int(normalized["year"]), str(normalized["color"]).strip(), normalized["chassis"], normalized["motor"], normalized["vehicleType"], normalized["ownerId"], normalized["imageUrl"], json.dumps(payload), vehicle_id))
     row = cur.fetchone()

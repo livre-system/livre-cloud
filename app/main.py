@@ -25,6 +25,7 @@ from app.voice.elevenlabs_memory import router as elevenlabs_memory_router
 from app.voice.elevenlabs_postcall import router as elevenlabs_postcall_router
 from app.voice.elevenlabs_debug import router as elevenlabs_debug_router
 from app.voice.elevenlabs_trip import router as elevenlabs_trip_router
+from app.crm.edit_router import router as crm_edit_router
 from app.crm.router import router as crm_router
 from app.mobility.router import router as mobility_router
 from app.mobility.street_trips import router as street_trips_router
@@ -231,6 +232,7 @@ app.include_router(elevenlabs_memory_router)
 app.include_router(elevenlabs_postcall_router)
 app.include_router(elevenlabs_debug_router)
 app.include_router(elevenlabs_trip_router)
+app.include_router(crm_edit_router)  # antes que crm_router, que atrapa /crm/{resource}
 app.include_router(crm_router)
 app.include_router(driver_commission_router)
 app.include_router(passenger_account_router)
