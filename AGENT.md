@@ -810,3 +810,10 @@ Cuando el dueño pregunte "¿cuándo hicimos un backup?", la respuesta está ac�
 - El teléfono suma lo que todavía no pudo mandar (`js/street-trip.js` en livre-conductor, mismo criterio). Si finaliza sin internet, ese precio ya cobrado vale (hasta 25 % o $1.000 de diferencia) y el cierre se envía solo. Para iniciar hace falta internet.
 - Cualquier otro camino que pase el viaje a `completed` también calcula el precio. No se puede pasar a otro conductor.
 - `source='street'` / `is_street` identifica estos viajes en el historial y los cierres del chofer, comisiones, histórico, gestión, línea del viaje y las consultas de Livi.
+
+## Suite de demostración
+- Proyecto de Railway aparte, con el mismo código y base propia. Se activa sólo con `LIVRE_DEMO=1`; sin esa variable `app/demo/` no hace nada.
+- `guard.py` descarta las claves de WhatsApp, voz, telefonía y pagos y bloquea toda salida que no sea mapas o IA de texto. No agregar servicios reales a `ALLOWED_HOSTS`.
+- `seed.py` carga datos inventados una sola vez y se niega si la base ya tiene datos. `simulator.py` mueve los autos `demo-sim-*` y toma los pedidos que ningún chofer humano acepta.
+- Variables: `LIVRE_DEMO_PASSWORD` (contraseña de todas las cuentas `@demo.livre.app`), `EXTRA_CORS_ORIGINS`, `PASSENGER_APP_URL`, `PASSENGER_TRACKING_BASE_URL`. En las tres apps: `LIVRE_DEMO_API`.
+- Nunca copiar datos ni claves de producción a la demo.

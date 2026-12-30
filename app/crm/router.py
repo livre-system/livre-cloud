@@ -10,6 +10,7 @@ from decimal import Decimal, InvalidOperation
 import bcrypt
 from fastapi import APIRouter, Body, Depends, Query, HTTPException
 from app.core.names import display_name
+from app.demo import enabled as demo_enabled
 from app.core.database import get_cursor_dep
 from app.core.jwt import require_auth
 from app.core.operational_events import record_trip_event
@@ -29,7 +30,8 @@ _RESOURCES = {
 # Keep this list keyed by verified production user_id, not display names:
 # "Perez Ezequiel" and "IBAÑEZ PUCHULO CARLOS MARTIN" are real drivers.
 _HIDDEN_GPS_DRIVER_USER_IDS = ()
-_CRM_PRIVILEGED_USERNAMES = frozenset({"livreuser", "smoreno", "mgiagante"})
+# En la demo esos nombres no existen: cualquiera podría registrarlos y quedar con permisos.
+_CRM_PRIVILEGED_USERNAMES = frozenset() if demo_enabled() else frozenset({"livreuser", "smoreno", "mgiagante"})
 _CRM_OPERATOR_ROLES = frozenset({"crm", "crm_admin", "admin"})
 _CRM_ADMIN_ROLES = frozenset({"crm_admin", "admin"})
 
@@ -1233,9 +1235,10 @@ def live_driver_detail(driver_user_id: str, user: dict = Depends(_require_crm_op
     cur.execute(
         """SELECT a.user_id, a.operational_status, a.active, u.name, u.username,
                   COALESCE(NULLIF(u.email, ''), NULLIF(d.raw_payload->>'driverUserEmail', '')) AS email,
-                  NULLIF(d.raw_payload->>'phoneNumber', '') AS phone_number
+                  COALESCE(NULLIF(dp.phone_number, ''), NULLIF(d.raw_payload->>'phoneNumber', '')) AS phone_number
              FROM livre_driver_accounts a
              JOIN livre_users u ON u.id = a.user_id
+             LEFT JOIN livre_crm_driver_profiles dp ON dp.driver_user_id = a.user_id
              LEFT JOIN magiis_crm_drivers d ON d.magiis_id = a.magiis_driver_id
             WHERE a.user_id = %s""", (str(driver_user_id),)
     )
@@ -1680,7 +1683,7 @@ def live_vehicles(page: int = Query(default=1, ge=1), size: int = Query(default=
     where = " WHERE " + " AND ".join(filters) if filters else ""
     cur.execute(f"SELECT count(*) AS total FROM livre_crm_vehicles{where}", params)
     total = int(cur.fetchone()["total"])
-    cur.execute(f"SELECT * FROM livre_crm_vehicles{where} ORDER BY id DESC LIMIT %s OFFSET %s", params + [size, (page - 1) * size])
+    cur.execute(f"SELECT livre_crm_vehicles.*, (SELECT NULLIF(TRIM(CONCAT_WS(' ', o.first_name, NULLIF(o.last_name, '-'))), '') FROM livre_crm_vehicle_owners o WHERE o.id = livre_crm_vehicles.owner_id) AS owner_name FROM livre_crm_vehicles{where} ORDER BY id DESC LIMIT %s OFFSET %s", params + [size, (page - 1) * size])
     return {"source": "livre-cloud", "items": [dict(row) for row in cur.fetchall()], "page": page, "size": size, "total": total}
 
 
@@ -1861,6 +1864,9 @@ def resource(
     if resource == "drivers":
         page = offset // limit + 1
         result = _local_driver_page(cur, page, limit, q)
+        return {"resource": resource, "total": result["total"], "limit": limit, "offset": offset, "items": result["items"]}
+    if resource == "vehicles":
+        result = live_vehicles(offset // limit + 1, limit, q, user, cur)
         return {"resource": resource, "total": result["total"], "limit": limit, "offset": offset, "items": result["items"]}
     table = _RESOURCES.get(resource)
     if not table:

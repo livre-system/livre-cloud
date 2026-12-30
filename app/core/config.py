@@ -4,6 +4,10 @@ import os
 
 load_dotenv(dotenv_path=Path(__file__).resolve().parents[2] / ".env")
 
+# Suite de demostración: el candado va antes de que cualquier módulo lea sus claves.
+from app.demo.guard import install as _install_demo_guard  # noqa: E402
+_install_demo_guard()
+
 SESSION_SECRET = os.getenv("SESSION_SECRET")
 
 JWT_SECRET = os.getenv("JWT_SECRET")

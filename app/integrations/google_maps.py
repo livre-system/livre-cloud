@@ -61,7 +61,12 @@ def geocode_address(address: str) -> dict:
     verificable cuando Google no encuentra una dirección local.
     """
     if not GOOGLE_MAPS_API_KEY:
-        raise GeocodingError("GOOGLE_MAPS_API_KEY no configurada")
+        # Sin Google se usa el mapa abierto, que resuelve las direcciones con altura.
+        from app.integrations.nominatim import geocode_address as nominatim_geocode
+        try:
+            return nominatim_geocode(address)
+        except Exception as exc:
+            raise GeocodingError(f"dirección no encontrada: {exc}") from exc
 
     query = f"{address}, Bahía Blanca, Buenos Aires, Argentina"
     try:
@@ -194,7 +199,7 @@ def _short_label(road: str | None, number: str | None, city: str | None) -> str 
 def route_distance_km(origin: dict, destination: dict) -> float:
     """Obtiene distancia vial con Routes API; usa OSRM si Google rechaza la solicitud."""
     if not GOOGLE_MAPS_API_KEY:
-        raise GeocodingError("GOOGLE_MAPS_API_KEY no configurada")
+        return _osrm_route_distance_km(origin, destination)
     try:
         import httpx
 
