@@ -55,6 +55,19 @@ def _ensure_conversation_id(cfg: dict) -> int:
     return 1
 
 
+def _ensure_key(cfg: dict) -> int:
+    """Toda herramienta que llama a nuestro servidor manda la clave; si falta, se repone."""
+    schema = cfg.get("api_schema") or {}
+    secret = os.getenv("ELEVENLABS_CANCEL_TOOL_SECRET", "")
+    if not secret or cfg.get("type") != "webhook" or "/elevenlabs/" not in str(schema.get("url") or ""):
+        return 0
+    headers = schema.get("request_headers") or {}
+    if "x-livre-tool-secret" in headers:
+        return 0
+    schema["request_headers"] = {**headers, "x-livre-tool-secret": secret}
+    return 1
+
+
 WHO_PROPERTIES = {
     "viaja_otra_persona": {"type": "boolean", "description": "true si el viaje es para otra persona; false si es para quien escribe."},
     "nombre_pasajero": {"type": "string", "description": "Nombre de la persona que espera el auto, si no es quien escribe."},
@@ -97,7 +110,7 @@ def fix_whatsapp_tool_vars(httpx_client=httpx) -> None:
             if t.status_code >= 400:
                 continue
             cfg = t.json().get("tool_config") or {}
-            n = _swap(cfg) + _ensure_conversation_id(cfg) + _ensure_who(cfg)
+            n = _swap(cfg) + _ensure_conversation_id(cfg) + _ensure_who(cfg) + _ensure_key(cfg)
             props = ((cfg.get("api_schema") or {}).get("request_body_schema") or {}).get("properties") or {}
             print(f">>> [WA VARS] {cfg.get('name')}: conversacion={(props.get('conversation_id') or {}).get('dynamic_variable') or 'no'}", flush=True)
             if not n:

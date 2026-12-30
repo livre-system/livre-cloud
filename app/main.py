@@ -1,7 +1,9 @@
+from fastapi.responses import JSONResponse
 from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
+import hmac
 import os
 import uuid
 from starlette.middleware.sessions import SessionMiddleware
@@ -177,19 +179,28 @@ app = FastAPI(
 )
 
 
-_AGENT_TOOL_PATHS = {"/elevenlabs/trip", "/elevenlabs/quote", "/elevenlabs/status", "/elevenlabs/initiation"}
+_AGENT_TOOL_PATHS = {
+    "/elevenlabs/trip", "/elevenlabs/quote", "/elevenlabs/status", "/elevenlabs/payment-link",
+    "/elevenlabs/initiation", "/elevenlabs/conversation-init",
+}
+
+
+def _agent_key_ok(request: Request) -> bool:
+    secret = os.getenv("ELEVENLABS_CANCEL_TOOL_SECRET", "")
+    return bool(secret) and hmac.compare_digest(request.headers.get("x-livre-tool-secret", "").encode(), secret.encode())
 
 
 @app.middleware("http")
 async def request_trace_middleware(request: Request, call_next):
     request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex
     request.state.request_id = request_id
-    if request.url.path in _AGENT_TOOL_PATHS:
-        # Para saber qué herramientas ya mandan la clave antes de exigirla.
-        logging.getLogger("uvicorn.error").info(
-            "[TOOL AUTH] path=%s con_clave=%s", request.url.path, bool(request.headers.get("x-livre-tool-secret")))
     try:
         await demo_bridge.receive(request)
+        if request.method == "POST" and request.url.path in _AGENT_TOOL_PATHS:
+            key_ok = _agent_key_ok(request)
+            logging.getLogger("uvicorn.error").warning("[TOOL AUTH] path=%s clave_ok=%s", request.url.path, key_ok)
+            if not key_ok and os.getenv("LIVRE_TOOL_AUTH", "0").strip() == "1":
+                return JSONResponse({"detail": "No autorizado"}, status_code=401)
         response = await demo_bridge.divert(request) or await call_next(request)
     except Exception:
         record_server_error()
