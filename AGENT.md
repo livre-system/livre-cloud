@@ -825,3 +825,9 @@ Cuando el dueño pregunte "¿cuándo hicimos un backup?", la respuesta está ac�
 ## Publicaciones sin corte y control de datos
 - Los dos servidores (real y demo) usan en Railway `healthcheckPath=/ready` y `overlapSeconds=10`: la versión vieja atiende hasta que la nueva responde. No sacarlo; sin eso cada publicación corta el servicio entre 6 y 22 segundos.
 - Al arrancar, `app/maintenance/data_health.py` deja en el registro `[DATOS SALUD]` con cantidades (choferes sin auto, patentes repetidas, viajes colgados). Sólo cuenta; no escribe ni muestra datos de personas.
+
+## Edición desde el panel (`app/crm/edit_router.py`)
+- `PUT /crm/drivers/{id}` guarda sólo los campos enviados; incluye `vehicleId` y `password` (clave de la app, cifrada). `assign_vehicle` sella los viajes terminados con el auto anterior antes de cambiarlo: de ahí salen las comisiones.
+- Eliminar un chofer con viajes lo da de baja (`active = FALSE`) y conserva el historial. Un auto en uso o un propietario con autos no se eliminan.
+- `GET /crm/review` alimenta "Datos a revisar". `DELETE /crm/clients/{id}` sólo quita fichas con teléfono repetido.
+- Este router va antes que `crm/router.py`, cuyo `/crm/{resource}` atrapa todo lo demás.
