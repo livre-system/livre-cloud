@@ -7,6 +7,10 @@ PHONE_KEY = "RIGHT(regexp_replace(COALESCE({}, ''), '[^0-9]', '', 'g'), 10)"
 DRIVER_HAS_VEHICLE = """(EXISTS (SELECT 1 FROM livre_driver_vehicles v WHERE v.driver_user_id = a.user_id)
             OR EXISTS (SELECT 1 FROM livre_vehicle_driver_assignments v WHERE v.driver_user_id = a.user_id AND v.active))"""
 CHECKS = {
+    "cuentas_nombre_imitado": "SELECT count(*) AS n FROM livre_users WHERE LOWER(TRIM(username)) IN ('livreuser', 'smoreno', 'mgiagante') AND username NOT IN ('livreuser', 'smoreno', 'mgiagante')",
+    "cuentas_reservadas": "SELECT count(*) AS n FROM livre_users WHERE username IN ('livreuser', 'smoreno', 'mgiagante')",
+    "cuentas_operador": "SELECT count(DISTINCT user_id) AS n FROM livre_user_roles WHERE role IN ('crm', 'crm_admin', 'admin')",
+    "cuentas_sin_funcion": "SELECT count(*) AS n FROM livre_users u WHERE u.username NOT LIKE '%@%' AND LOWER(TRIM(u.username)) NOT IN ('livreuser', 'smoreno', 'mgiagante') AND NOT EXISTS (SELECT 1 FROM livre_user_roles r WHERE r.user_id = u.id AND r.role <> 'passenger') AND NOT EXISTS (SELECT 1 FROM livre_driver_accounts a WHERE a.user_id = u.id)",
     "choferes_activos": "SELECT count(*) AS n FROM livre_driver_accounts a WHERE a.active",
     "choferes_sin_auto": f"SELECT count(*) AS n FROM livre_driver_accounts a WHERE a.active AND NOT {DRIVER_HAS_VEHICLE}",
     "choferes_sin_ficha": "SELECT count(*) AS n FROM livre_driver_accounts a WHERE a.active AND NOT EXISTS (SELECT 1 FROM livre_crm_driver_profiles p WHERE p.driver_user_id = a.user_id)",

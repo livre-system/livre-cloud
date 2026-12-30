@@ -98,7 +98,7 @@ def main() -> int:
     results.append(run_command("passengers_tests", [npm_command, "test"], REPOS["passengers"]))
     results.append(run_command("conductor_tests", ["node", "--test", *[str(path.relative_to(REPOS["conductor"])) for path in sorted((REPOS["conductor"] / "tests").glob("*.test.js"))]], REPOS["conductor"]))
     cloud_env = {"PYTHONPATH": ".", "CREDENTIALS_SECRET": os.getenv("CREDENTIALS_SECRET", LOCAL_TEST_SECRET)}
-    pytest_command = ["uv", "run", "--python", "3.13", "--with-requirements", "requirements.txt", "--with-requirements", "requirements-dev.txt", "--with", "pytest", "pytest", "-q"] if shutil.which("uv") else [sys.executable, "-m", "pytest", "-q"]
+    pytest_command = ["uv", "run", "--python", "3.12", "--with-requirements", "requirements.txt", "--with-requirements", "requirements-dev.txt", "--with", "pytest", "pytest", "-q"] if shutil.which("uv") else [sys.executable, "-m", "pytest", "-q"]
     results.append(run_command("cloud_tests", pytest_command, REPOS["cloud"], cloud_env))
     results.append(run_command("cloud_compile", [sys.executable, "-m", "compileall", "-q", "app", "tests"], REPOS["cloud"]))
     results.append(run_command("lifecycle_contracts", [sys.executable, "qa/lifecycle_runner.py"], REPOS["cloud"]))

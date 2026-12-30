@@ -19,6 +19,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, 
 from app import demo
 from app.core.names import display_name, first_name
 from app.core.database import get_cursor, get_cursor_dep
+from app.core.staff import require_staff
 from app.core.jwt import optional_auth, require_auth, require_driver
 from app.crm.router import _require_crm_operator
 from app.core.rate_limit import client_key, gps_limiter, trip_action_limiter
@@ -495,7 +496,7 @@ def request_trip(payload: TripRequest, request: Request, cur=Depends(get_cursor_
 
 
 @router.get("/trips/{trip_id}", response_model=PublicTrip)
-def get_trip(trip_id: int, cur=Depends(get_cursor_dep), user: dict = Depends(require_auth)):
+def get_trip(trip_id: int, cur=Depends(get_cursor_dep), user: dict = Depends(require_staff)):
     """Consulta operativa autenticada para el front de Livre."""
     return _public_trip(_trip_or_404(cur, trip_id))
 
