@@ -16,6 +16,7 @@ jobs:
     env:
       CREDENTIALS_SECRET: MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=
       PYTHONPATH: .
+      UPLOAD_DIR: /tmp/livre-uploads
     steps:
       - name: Checkout backend
         uses: actions/checkout@v4

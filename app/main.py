@@ -265,7 +265,7 @@ app.include_router(custom_channel_router)
 
 
 # Servir imágenes subidas al volumen
-UPLOAD_DIR = Path("/data/uploads")
+UPLOAD_DIR = Path(os.getenv("UPLOAD_DIR", "/data/uploads"))
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/uploads", StaticFiles(directory=str(UPLOAD_DIR)), name="uploads")
 
