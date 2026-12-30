@@ -81,3 +81,14 @@ def test_la_palabra_puede_llegar_despues_si_la_charla_estaba_vacia(monkeypatch):
     _configure(monkeypatch)
     _said(monkeypatch)
     assert bridge._said_demo("conv_3") is None
+
+
+def test_numero_entero_en_la_demo(monkeypatch):
+    _configure(monkeypatch)
+    monkeypatch.setenv("LIVRE_DEMO_ALL", "1")
+    monkeypatch.setattr(bridge, "_add_tester", lambda phone: phone != "5492915558888")
+    monkeypatch.setattr("app.voice.elevenlabs_trip.resolve_passenger", lambda body, headers=None: (body["u"], body["u"], body["conversation_id"]))
+    ask = lambda user, conversation: bridge._tester_phone({"conversation_id": conversation, "u": user}, {}, "/elevenlabs/quote")
+    assert ask("5492915559999", "conv_7") == "5492915559999"
+    assert ask("5492915558888", "conv_8") == ""  # tiene un viaje real en curso
+    assert ask("5492915559999", "panel_1") == ""  # no es un chat ni una llamada

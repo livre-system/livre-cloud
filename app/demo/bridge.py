@@ -1,6 +1,8 @@
 """Puente entre la suite real y la demo para usar el MISMO número de WhatsApp y de teléfono.
 
 En la suite real (este código corre allá):
+- Con LIVRE_DEMO_ALL=1 todo lo que entra por WhatsApp y teléfono lo atiende la demo (salvo quien tenga
+  un viaje real en curso). Sin esa variable:
 - Quien dice la palabra "demo" al empezar el chat o la llamada queda anotado TESTER_HOURS horas y lo
   atiende la demo. LIVRE_DEMO_TESTERS agrega teléfonos fijos, separados por coma.
 - Cuando escribe o llama uno de esos teléfonos, sus herramientas las atiende el servidor de la demo.
@@ -146,9 +148,13 @@ def _tester_phone(body: dict, headers, path: str) -> str:
         candidates = [phone, user]
     found = next((_digits(value) for value in candidates if is_tester(value)), "")
     known = True
-    if not found and not path.endswith(("/initiation", "/conversation-init")):
+    everyone = os.getenv("LIVRE_DEMO_ALL", "").strip() == "1"
+    if not found and (everyone or not path.endswith(("/initiation", "/conversation-init"))):
+        # Sólo chats y llamadas (conv_): los pedidos hechos desde el panel o las apps no se tocan.
         phone = next((_digits(value) for value in candidates if len(_digits(value)) >= 10), "")
-        said = _said_demo(conversation_id) if phone else None
+        said = None
+        if phone:
+            said = (True if conversation_id.startswith("conv_") else None) if everyone else _said_demo(conversation_id)
         known = said is not None
         if said and _add_tester(phone):
             found, key = phone, (conversation_id, testers())
