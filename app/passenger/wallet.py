@@ -13,6 +13,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from app import demo
 from app.core.database import get_cursor
 from app.core.jwt import require_auth
 from app.passenger.otp import require_grant
@@ -103,6 +104,9 @@ def get_wallet(user: dict = Depends(require_auth)):
 def create_deposit(payload: DepositIn, user: dict = Depends(require_auth)):
     payment_action_limiter.check(f"pay:{user['id']}")
     amount = validate_deposit_amount(payload.amount)
+    if demo.enabled():
+        from app.demo.payments import demo_wallet_deposit
+        return demo_wallet_deposit(str(user["id"]), amount)
     token = _access_token()
     user_id = str(user["id"])
     with get_cursor() as cur:

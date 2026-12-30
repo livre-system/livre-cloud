@@ -1,5 +1,6 @@
 """Pago simulado: en la demo no existe Mercado Pago ni se mueve dinero."""
 import os
+import uuid
 
 from fastapi import HTTPException
 
@@ -16,3 +17,15 @@ def demo_trip_payment(token: str) -> dict:
         raise HTTPException(status_code=409, detail="Este viaje ya no espera un pago")
     app_url = os.getenv("PASSENGER_APP_URL", "").rstrip("/")
     return {"payment_url": f"{app_url}/?token={token}", "reference": f"demo-{trip['id']}", "amount": float(trip["amount"])}
+
+
+def demo_wallet_deposit(user_id: str, amount) -> dict:
+    reference = f"livre_wallet:demo-{uuid.uuid4()}"
+    with get_cursor() as cur:
+        cur.execute("""INSERT INTO livre_wallet_deposits (user_id, amount, status, external_reference, credited_at)
+                       VALUES (%s, %s, 'credited', %s, NOW()) RETURNING id""", (user_id, amount, reference))
+        deposit_id = cur.fetchone()["id"]
+        cur.execute("""INSERT INTO livre_wallet_accounts (user_id, balance) VALUES (%s, %s)
+                       ON CONFLICT (user_id) DO UPDATE
+                       SET balance = livre_wallet_accounts.balance + EXCLUDED.balance, updated_at = NOW()""", (user_id, amount))
+    return {"deposit_id": deposit_id, "amount": float(amount), "payment_url": None, "preference_id": "demo", "reference": reference}

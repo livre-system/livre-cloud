@@ -669,9 +669,8 @@ def assign_trip_to_driver(
 ):
     """Asigna atómicamente un pedido abierto a un conductor disponible."""
     _require_crm_operator(user)
-    try:
-        driver_user_id = int(payload.get("driver_user_id"))
-    except (TypeError, ValueError):
+    driver_user_id = str(payload.get("driver_user_id") or "").strip()
+    if not driver_user_id:
         raise HTTPException(status_code=422, detail="driver_user_id inválido")
 
     cur.execute(
@@ -684,14 +683,20 @@ def assign_trip_to_driver(
              UPDATE livi_trips t
                 SET assigned_driver_user_id = %s,
                     tracking_driver_name = u.name,
-                    tracking_plate = a.plate,
-                    tracking_vehicle_model = a.vehicle_model,
-                    tracking_vehicle_color = a.vehicle_color,
+                    tracking_plate = v.plate,
+                    tracking_vehicle_model = v.model,
+                    tracking_vehicle_color = v.color,
                     status = 'assigned',
                     updated_at = NOW()
                FROM current
                JOIN livre_users u ON TRUE
                JOIN livre_driver_accounts a ON a.user_id = u.id
+               LEFT JOIN LATERAL (
+                    SELECT dv.vehicle_label AS plate, cv.model, cv.color
+                      FROM livre_driver_vehicles dv
+                      LEFT JOIN livre_crm_vehicles cv ON UPPER(cv.plate) = UPPER(dv.vehicle_label)
+                     WHERE dv.driver_user_id = a.user_id
+                     ORDER BY dv.is_primary DESC NULLS LAST LIMIT 1) v ON TRUE
               WHERE t.id = current.id
                 AND t.status IN ('searching', 'pending', 'assigned')
                 AND t.assigned_driver_user_id IS NULL
@@ -1264,7 +1269,7 @@ def _raise_driver_not_found():
 
 @router.put("/operational/driver/{driver_user_id}/status", response_model=DriverOperationalStatusResponse)
 def update_operational_driver_status(
-    driver_user_id: int,
+    driver_user_id: str,
     payload: DriverOperationalStatusUpdate,
     user: dict = Depends(_require_crm_operator),
     cur=Depends(get_cursor_dep),
@@ -1522,7 +1527,9 @@ def _travel_history_page(
     cur.execute(
         f"""SELECT t.id, t.created_at, t.updated_at, t.origen, t.destino, t.whatsapp_user,
                    t.status, t.assigned_driver_user_id, COALESCE(u.name, u.username) AS tracking_driver_name,
-                   t.tracking_plate, t.tracking_vehicle_model, t.service_type_id, t.service_type_name, t.source, t.route_distance_km,
+                   t.tracking_plate, t.tracking_vehicle_model, t.service_type_id,
+                   COALESCE(t.service_type_name, CASE t.service_type_id::text WHEN '1' THEN 'Livre Express' WHEN '2' THEN 'Livre Ahorro' END) AS service_type_name,
+                   t.source, t.route_distance_km,
                    COALESCE(t.original_fare, t.fare) AS gross_amount,
                    CASE WHEN t.status = 'completed' AND t.service_type_id = '1'
                         THEN ROUND(COALESCE(t.original_fare, t.fare) * 0.15, 2) ELSE 0 END AS commission_amount,
@@ -1708,6 +1715,9 @@ def create_live_vehicle(payload: dict = Body(...), user: dict = Depends(_require
     required = ("plate", "brand", "model", "year", "color", "vehicleType")
     if any(not str(normalized.get(key) or "").strip() for key in required):
         raise HTTPException(status_code=422, detail="Patente, marca, modelo, año, color y tipo son obligatorios")
+    cur.execute("SELECT 1 FROM livre_crm_vehicles WHERE UPPER(plate) = UPPER(%s)", (str(normalized["plate"]).strip(),))
+    if cur.fetchone():
+        raise HTTPException(status_code=409, detail="Ya existe un vehículo con esa patente")
     cur.execute("""INSERT INTO livre_crm_vehicles (plate, brand, model, year, color, chassis, motor, vehicle_type, owner_id, image_url, raw_payload)
                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb) RETURNING *""",
                 (str(normalized["plate"]).strip().upper(), str(normalized["brand"]).strip(), str(normalized["model"]).strip(), int(normalized["year"]), str(normalized["color"]).strip(), normalized["chassis"], normalized["motor"], normalized["vehicleType"], normalized["ownerId"], normalized["imageUrl"], json.dumps(payload)))
@@ -1726,6 +1736,9 @@ def create_live_driver(payload: dict = Body(...), user: dict = Depends(_require_
         dni = 0
     if not first_name or not last_name or "@" not in email or not dni or not phone:
         raise HTTPException(status_code=422, detail="Nombre, apellido, DNI, teléfono y email válido son obligatorios")
+    cur.execute("SELECT 1 FROM livre_users WHERE LOWER(email) = %s OR LOWER(username) = %s", (email, email))
+    if cur.fetchone():
+        raise HTTPException(status_code=409, detail="Ya existe un usuario con ese email")
     driver_id = str(uuid.uuid4())
     password_hash = bcrypt.hashpw(secrets.token_urlsafe(24).encode(), bcrypt.gensalt()).decode()
     cur.execute("INSERT INTO livre_users (id, username, email, name, password_hash) VALUES (%s,%s,%s,%s,%s) RETURNING id, username, email, name", (driver_id, email, email, f"{first_name} {last_name}", password_hash))
@@ -1739,7 +1752,7 @@ def create_live_driver(payload: dict = Body(...), user: dict = Depends(_require_
         VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s::jsonb,%s::jsonb,%s::jsonb,%s,%s::jsonb)
         RETURNING driver_user_id""",
         (driver_id, dni, payload.get("cuil"), payload.get("bornDate"), payload.get("genre"),
-         payload.get("city"), payload.get("province"), payload.get("country") or "Argentina", phone,
+         payload.get("city") or "", payload.get("province") or "", payload.get("country") or "Argentina", phone,
          payload.get("streetName"), payload.get("streetNumber"), payload.get("typeOfLivingPlace"),
          payload.get("floorNumber"), payload.get("postalCode"), payload.get("travelPercentage") or 15,
          payload.get("costPercentage") or 0, payload.get("vehicleOwnerId"),
@@ -1757,6 +1770,9 @@ def create_live_client(payload: dict = Body(...), user: dict = Depends(_require_
     phone = str(payload.get("phone", "")).strip()
     if not first_name or not last_name or not phone:
         raise HTTPException(status_code=422, detail="Nombre, apellido y teléfono son obligatorios")
+    cur.execute("SELECT 1 FROM livre_crm_passengers WHERE phone = %s", (phone,))
+    if cur.fetchone():
+        raise HTTPException(status_code=409, detail="Ya existe un cliente con ese teléfono")
     cur.execute("""INSERT INTO livre_crm_passengers (first_name, last_name, email, phone, country, raw_payload)
                    VALUES (%s, %s, %s, %s, %s, %s::jsonb)
                    RETURNING id, first_name, last_name, email, phone, country""",
