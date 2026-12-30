@@ -94,6 +94,9 @@ async def custom_reply(request: Request):
 
 @router.post("/custom-channel/message")
 async def custom_message(request: Request):
+    # Este canal habla en nombre de cualquier teléfono: sólo con la clave del canal.
+    if not INBOUND_SECRET or not hmac.compare_digest(request.headers.get("X-Webhook-Secret", "").encode(), INBOUND_SECRET.encode()):
+        raise HTTPException(status_code=403, detail="Canal no autorizado")
     body = await request.json()
     text = str(body.get("text") or "").strip()
     user = str(body.get("whatsapp_user") or body.get("user_identifier") or "").strip()

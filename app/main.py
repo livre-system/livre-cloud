@@ -1,4 +1,4 @@
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
@@ -10,6 +10,7 @@ import asyncio
 import logging
 from app.core.config import AUTO_MIGRATE, SESSION_SECRET, validate_runtime_config
 from app.core.outbox import run_once
+from app.core.staff import require_staff
 from app.core.database import get_cursor, init_db, run_migrations
 from app.chat.repository import ensure_tables
 from app.auth.router import router as auth_router
@@ -176,10 +177,17 @@ app = FastAPI(
 )
 
 
+_AGENT_TOOL_PATHS = {"/elevenlabs/trip", "/elevenlabs/quote", "/elevenlabs/status", "/elevenlabs/initiation"}
+
+
 @app.middleware("http")
 async def request_trace_middleware(request: Request, call_next):
     request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex
     request.state.request_id = request_id
+    if request.url.path in _AGENT_TOOL_PATHS:
+        # Para saber qué herramientas ya mandan la clave antes de exigirla.
+        logging.getLogger("uvicorn.error").info(
+            "[TOOL AUTH] path=%s con_clave=%s", request.url.path, bool(request.headers.get("x-livre-tool-secret")))
     try:
         await demo_bridge.receive(request)
         response = await demo_bridge.divert(request) or await call_next(request)
@@ -217,15 +225,18 @@ app.add_middleware(
     expose_headers=["Content-Length", "Content-Type"],
 )
 
+_STAFF = [Depends(require_staff)]
 app.include_router(auth_router)
 app.include_router(demo_bridge.router)
-app.include_router(context_router)
-app.include_router(memory_router)
-app.include_router(compiler_router)
-app.include_router(chat_router)
-app.include_router(voice_router)
-app.include_router(voice_eleven_router)
-app.include_router(voice_gemini_router)
+app.include_router(context_router, dependencies=_STAFF)
+app.include_router(memory_router, dependencies=_STAFF)
+app.include_router(compiler_router, dependencies=_STAFF)
+app.include_router(chat_router, dependencies=_STAFF)
+# Pruebas viejas de voz por Twilio: no piden clave y gastan crédito, así que quedan apagadas.
+if os.getenv("LIVRE_TWILIO_VOICE", "0").strip() == "1":
+    app.include_router(voice_router)
+    app.include_router(voice_eleven_router)
+    app.include_router(voice_gemini_router)
 app.include_router(voice_telnyx_router)   # ← nuevo
 app.include_router(elevenlabs_memory_router)
 app.include_router(elevenlabs_postcall_router)

@@ -17,6 +17,8 @@ Payload real de ElevenLabs Webhook Tool:
 ElevenLabs espera como respuesta un JSON con "result" (string).
 """
 
+import hmac
+import os
 import logging
 from fastapi import APIRouter, Request, HTTPException
 from app.memory.service import save_message_to_memory
@@ -45,6 +47,10 @@ async def elevenlabs_memory(request: Request):
     Guarda en memoria + embedding. Responde rápido para no bloquear LIVI.
     Es idempotente: si el mismo tool_call_id ya fue procesado, devuelve OK sin duplicar.
     """
+    secret = os.getenv("ELEVENLABS_CANCEL_TOOL_SECRET", "")
+    if not secret or not hmac.compare_digest(request.headers.get("x-livre-tool-secret", "").encode(), secret.encode()):
+        raise HTTPException(status_code=401, detail="Firma inválida")
+
     # ── Parsear body raw (ElevenLabs puede mandar content-type variado) ──
     try:
         body = await request.json()

@@ -71,31 +71,11 @@ def _verify_password(plain: str, hashed: str) -> bool:
 
 @router.post("/register", status_code=201)
 def register(body: RegisterBody):
-    """Crea un usuario nuevo de Livre Cloud y devuelve el JWT."""
-    if len(body.password) < 6:
-        raise HTTPException(status_code=400, detail="La contraseña debe tener al menos 6 caracteres")
-    if len(body.username.strip()) < 3:
-        raise HTTPException(status_code=400, detail="El usuario debe tener al menos 3 caracteres")
-
-    user_id = str(uuid.uuid4())
-    password_hash = _hash_password(body.password)
-
-    with get_cursor() as cur:
-        cur.execute("SELECT id FROM livre_users WHERE username = %s", [body.username])
-        if cur.fetchone():
-            raise HTTPException(status_code=409, detail="El usuario ya existe")
-
-        cur.execute(
-            """
-            INSERT INTO livre_users (id, username, name, password_hash)
-            VALUES (%s, %s, %s, %s)
-            """,
-            [user_id, body.username, body.name, password_hash],
-        )
-
-    roles = ["passenger"]
-    token = create_token(id=user_id, name=body.name, email=body.username, roles=roles)
-    return {"token": token, "user": {"id": user_id, "username": body.username, "name": body.name, "roles": roles}}
+    """Las cuentas del panel las crea Livre: un alta abierta permitía imitar a un operador."""
+    raise HTTPException(
+        status_code=410,
+        detail="El registro está deshabilitado. Livre debe habilitar tu cuenta.",
+    )
 
 
 @router.post("/passenger/register", status_code=201)

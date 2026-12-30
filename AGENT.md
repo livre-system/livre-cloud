@@ -831,3 +831,10 @@ Cuando el dueño pregunte "¿cuándo hicimos un backup?", la respuesta está ac�
 - Etapa 1 (2026-12-30): se quitó código que nada importa desde `app/main.py` y bloques inalcanzables. Se verificó que `app.openapi()` quede idéntico antes y después; repetir esa comparación en cada etapa.
 - Se conservan las herramientas manuales: `app/backfill_embeddings.py`, `app/seed_calles.py`, `app/crm/historical_migration.py` y `scripts/historical_*`.
 - No guardar capturas HAR, fotos con datos de clientes ni claves en el repositorio.
+
+## Accesos cerrados (2026-12-30)
+- `/chat/*`, `/memory/*`, `/compiler/*`, `/context/*` y `GET /mobility/trips/{id}` exigen rol de operador (`app/core/staff.py`): una cuenta de pasajero o de chofer recibe 403.
+- `POST /auth/register` responde 410: las cuentas del panel las crea Livre.
+- `POST /voice-telnyx/call` exige operador y el audio de Telnyx sólo se abre con un pase corto que genera el servidor.
+- Las rutas viejas de Twilio (`/voice`, `/voice-eleven`, `/voice-gemini`) no se publican salvo `LIVRE_TWILIO_VOICE=1`.
+- Las herramientas de ElevenLabs `trip`, `quote`, `status` e `initiation` todavía no exigen clave; el registro `[TOOL AUTH]` muestra cuáles ya la mandan.

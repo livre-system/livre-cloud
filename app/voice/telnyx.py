@@ -30,19 +30,41 @@ import re
 import json
 import base64
 import struct
+import hashlib
+import hmac
 import audioop
 import logging
 import asyncio
 import time
 import httpx
 import websockets
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Request, HTTPException
+from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect, Request, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel
+
+from app.core.config import JWT_SECRET
+from app.core.staff import require_staff
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/voice-telnyx", tags=["voice-telnyx"])
+
+_STREAM_PASS_SECONDS = 300
+
+
+def _stream_pass() -> str:
+    """Pase corto que sólo recibe Telnyx: sin él nadie puede abrir el audio y gastar crédito."""
+    expires = str(int(time.time()) + _STREAM_PASS_SECONDS)
+    signature = hmac.new(JWT_SECRET.encode(), f"telnyx-stream:{expires}".encode(), hashlib.sha256).hexdigest()
+    return f"{expires}.{signature}"
+
+
+def _valid_stream_pass(value: str) -> bool:
+    expires, _, signature = value.partition(".")
+    if not expires.isdigit() or int(expires) < time.time():
+        return False
+    expected = hmac.new(JWT_SECRET.encode(), f"telnyx-stream:{expires}".encode(), hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected.encode(), signature.encode())
 
 # ---------------------------------------------------------------------------
 # Variables de entorno
@@ -162,7 +184,7 @@ async def _answer_incoming_call(call_control_id: str, ws_url: str) -> None:
 
     logger.info(
         f"[TELNYX] call/control — contestando entrante "
-        f"call_control_id={call_control_id} stream={ws_url}"
+        f"call_control_id={call_control_id} stream=ok"
     )
 
     try:
@@ -332,7 +354,7 @@ async def incoming_call(request: Request):
         and call_control_id
     ):
         host   = BASE_URL.replace("https://", "").replace("http://", "")
-        ws_url = f"wss://{host}/voice-telnyx/stream"
+        ws_url = f"wss://{host}/voice-telnyx/stream?pase={_stream_pass()}"
         await _answer_incoming_call(call_control_id, ws_url)
 
     return Response(status_code=200)
@@ -351,6 +373,10 @@ async def media_stream(websocket: WebSocket):
       ElevenLabs manda: PCM 16kHz little-endian en base64
       → decodificar → convertir a PCMU 8kHz → armar RTP con cabecera → Telnyx
     """
+    if not _valid_stream_pass(websocket.query_params.get("pase", "")):
+        logger.warning("[TELNYX] conexión sin pase válido — rechazada")
+        await websocket.close(code=1008)
+        return
     await websocket.accept()
     logger.info("[TELNYX] conexión — WebSocket aceptado")
 
@@ -689,7 +715,7 @@ class OutboundCallRequest(BaseModel):
 
 
 @router.post("/call")
-async def make_call(body: OutboundCallRequest):
+async def make_call(body: OutboundCallRequest, user: dict = Depends(require_staff)):
     """
     Llamada saliente via Call Control API de Telnyx.
 
@@ -706,7 +732,7 @@ async def make_call(body: OutboundCallRequest):
         )
 
     host   = BASE_URL.replace("https://", "").replace("http://", "")
-    ws_url = f"wss://{host}/voice-telnyx/stream"
+    ws_url = f"wss://{host}/voice-telnyx/stream?pase={_stream_pass()}"
 
     payload = {
         "to":            body.to,
@@ -720,7 +746,7 @@ async def make_call(body: OutboundCallRequest):
         "stream_bidirectional_sampling_rate": 8000,
     }
 
-    logger.info(f"[TELNYX] call/control — llamada saliente to={body.to} stream={ws_url}")
+    logger.info(f"[TELNYX] call/control — llamada saliente to={body.to} stream=ok")
 
     try:
         async with httpx.AsyncClient(timeout=15) as client:
