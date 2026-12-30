@@ -42,3 +42,9 @@ def test_el_candado_sigue_cerrado_para_lo_demas(monkeypatch):
     for path in ("/crm/clients", "/elevenlabs/trip", "/mobility/requests"):
         with pytest.raises(guard.DemoBlocked):
             guard._check("real.test", path)
+
+
+def test_la_altura_separada_por_google_no_se_pierde():
+    label = google_maps._label_with_number
+    assert label("Brown, 1700, B8000 Bahía Blanca, Argentina", "Bahía Blanca") == "Brown 1700, Bahía Blanca"
+    assert label("Bahía Blanca, Provincia de Buenos Aires, Argentina", None) is None
