@@ -8,6 +8,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from app import demo
 from app.core.database import get_cursor
 from app.core.jwt import require_driver
 from app.crm.router import _tariff_payload
@@ -178,6 +179,11 @@ def driver_trip_stops(trip_id: int, user: dict = Depends(require_driver)):
 
 def create_stop_charge_payment(charge_id: int, amount: float, passenger_label: str) -> dict:
     """Crea un link de pago en Mercado Pago para una diferencia de parada pendiente."""
+    if demo.enabled():
+        from app.mobility.trip_stops import mark_stop_charge_paid
+        mark_stop_charge_paid(charge_id, "demo")
+        app_url = os.getenv("PASSENGER_APP_URL", "").rstrip("/")
+        return {"charge_id": charge_id, "amount": float(amount), "payment_url": app_url, "reference": f"{STOP_CHARGE_REFERENCE_PREFIX}{charge_id}"}
     token = os.getenv("MERCADOPAGO_ACCESS_TOKEN", "").strip()
     if not token:
         raise HTTPException(status_code=503, detail="Mercado Pago todavía no está configurado")

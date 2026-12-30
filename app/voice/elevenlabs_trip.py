@@ -21,6 +21,7 @@ Idempotente: un conversation_id = un viaje. Si ElevenLabs reintenta, devuelve OK
 El registro y el seguimiento son propios de Livre; MAGIIS no participa.
 """
 
+from app import demo
 from app.core.names import SURNAMES, display_name, first_name, split_name
 from app.mobility.address import short_address
 import hashlib
@@ -94,6 +95,10 @@ ELEVENLABS_API_URL = "https://api.elevenlabs.io/v1/convai/whatsapp/outbound-mess
 
 def _wa_post(url, **kwargs):
     """Envía un WhatsApp y anota si salió bien o mal (para el semáforo)."""
+    if demo.enabled():
+        from app.demo.bridge import relay_whatsapp
+        payload = kwargs["json"]
+        return relay_whatsapp(payload["template_name"], payload["whatsapp_user_id"], payload["template_params"])
     try:
         response = httpx.post(url, **kwargs)
     except Exception:
@@ -142,6 +147,8 @@ def send_arrival_template(trip: dict) -> str:
     api_key = os.getenv("ELEVENLABS_API_KEY")
     recipient = _resolve_recipient(trip)
     template_name = os.getenv("ELEVENLABS_WHATSAPP_ADMIN_NOTICE_TEMPLATE_NAME", "livre_admin_notice").strip()
+    if demo.enabled():
+        api_key, template_name = "demo", "arrival"
     if not api_key:
         raise RuntimeError("ELEVENLABS_API_KEY no configurada")
     if not recipient:
@@ -327,7 +334,7 @@ def _resolve_recipient(trip: dict) -> str:
     return ""
 
 def _delete_outbound_conversation(conversation_id: str) -> None:
-    if not conversation_id or not conversation_id.startswith("conv_"):
+    if not conversation_id or not conversation_id.startswith("conv_") or demo.enabled():
         return
     api_key = os.getenv("ELEVENLABS_API_KEY", "")
     if not api_key:
@@ -371,6 +378,8 @@ def send_tracking_message(trip: dict) -> str:
     api_key = os.getenv("ELEVENLABS_API_KEY")
     trip_id = trip.get("id")
     tracking_token = trip.get("tracking_token")
+    if demo.enabled():
+        api_key = "demo"
 
     if not api_key:
         log.error("[ELEVEN TRACKING] trip=%s fallo=config_api_key falta ELEVENLABS_API_KEY", trip_id)
@@ -388,6 +397,8 @@ def send_tracking_message(trip: dict) -> str:
     if not template_name:
         log.warning("[ELEVEN TRACKING] Template vacío en ENV, usando fallback 'tracking_link'")
         template_name = "tracking_link"
+    if demo.enabled():
+        template_name = "tracking"
 
     tracking_url = _tracking_url(tracking_token)
     recipient_fingerprint = hashlib.sha256(recipient.encode()).hexdigest()[:12]
@@ -881,6 +892,11 @@ def _save_trip(
     coordinates = coordinates or resolve_trip_coordinates(origen, destino)
     tracking_token = secrets.token_urlsafe(32)
     with get_cursor() as cur:
+        # Cada chat identifica a un solo viaje: el anterior, ya cerrado, deja libre el lugar.
+        cur.execute(
+            "UPDATE livi_trips SET conversation_id = conversation_id || '#' || id WHERE conversation_id = %s AND status NOT IN %s",
+            (conversation_id, OPEN_TRIP_STATUSES),
+        )
         cur.execute(
             """
             INSERT INTO livi_trips
@@ -1682,8 +1698,10 @@ async def elevenlabs_trip(request: Request):
                 return {"result": "El pago de Livre Ahorro todavía no figura aprobado. Esperá la confirmación o pedí revisar el link."}
 
     # ── 4. Idempotencia ──────────────────────────────────────────────────
+    # Un viaje ya terminado o cancelado no bloquea un pedido nuevo en el mismo chat
+    # (salvo que sea la repetición de la misma cotización).
     existing = _get_existing_trip(conversation_id)
-    if existing:
+    if existing and (existing.get("status") in OPEN_TRIP_STATUSES or (quote_id and existing.get("quote_id") == quote_id)):
         log.info(
             f"[ELEVEN TRIP] duplicado ignorado — "
             f"conversation_id={conversation_id!r} "
@@ -2155,6 +2173,8 @@ def send_driver_message_to_passenger(trip_id: int, message: str) -> bool:
     """
     template_name = os.getenv(DRIVER_MESSAGE_TEMPLATE_ENV, "").strip()
     api_key = os.getenv("ELEVENLABS_API_KEY")
+    if demo.enabled():
+        api_key, template_name = "demo", "driver_message"
     if not template_name or not api_key:
         log.warning("[DRIVER→PASAJERO] no enviado trip=%s: falta plantilla o API key", trip_id)
         return False
