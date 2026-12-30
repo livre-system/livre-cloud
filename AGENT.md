@@ -816,4 +816,5 @@ Cuando el dueño pregunte "¿cuándo hicimos un backup?", la respuesta está ac�
 - `guard.py` descarta las claves de WhatsApp, voz, telefonía y pagos y bloquea toda salida que no sea mapas o IA de texto. No agregar servicios reales a `ALLOWED_HOSTS`.
 - `seed.py` carga datos inventados una sola vez y se niega si la base ya tiene datos. `simulator.py` mueve los autos `demo-sim-*` y toma los pedidos que ningún chofer humano acepta.
 - Variables: `LIVRE_DEMO_PASSWORD` (contraseña de todas las cuentas `@demo.livre.app`), `EXTRA_CORS_ORIGINS`, `PASSENGER_APP_URL`, `PASSENGER_TRACKING_BASE_URL`. En las tres apps: `LIVRE_DEMO_API`.
+- Voz: agentes propios "Livre DEMO · …" (copias), en `LIVRE_DEMO_VOICE_PASSENGER`, `_DASHBOARD` y `_DRIVER`; `LIVRE_DEMO_TOOL_SECRET` es el secreto de su herramienta. El servidor de la demo no lleva clave de ElevenLabs. Si cambia el guion de un agente real, hay que copiarlo a mano.
 - Nunca copiar datos ni claves de producción a la demo.

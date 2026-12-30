@@ -16,6 +16,7 @@ import httpx
 import json
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request, Response
 
+from app import demo
 from app.core.names import display_name, first_name
 from app.core.database import get_cursor, get_cursor_dep
 from app.core.jwt import optional_auth, require_auth, require_driver
@@ -1623,6 +1624,31 @@ def _driver_first_name(cur, user: dict) -> str:
     return first_name(name) or "conductor"
 
 
+async def _driver_signed_session() -> dict:
+    api_key = os.getenv("ELEVENLABS_API_KEY", "").strip()
+    if not api_key:
+        raise HTTPException(status_code=503, detail="Asistente de voz no configurado")
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            response = await client.get(
+                ELEVENLABS_CONVAI_SIGNED_URL,
+                headers={"xi-api-key": api_key},
+                params={"agent_id": ELEVENLABS_DRIVER_AGENT_ID},
+            )
+    except httpx.RequestError as exc:
+        log.warning("driver_voice_signed_url_unreachable error=%s", type(exc).__name__)
+        raise HTTPException(status_code=502, detail="No se pudo conectar con el asistente de voz") from exc
+    if response.status_code >= 400:
+        upstream_detail = response.text[:500]
+        log.warning("driver_voice_signed_url_rejected status=%s detail=%s", response.status_code, upstream_detail)
+        raise HTTPException(status_code=502, detail=f"ElevenLabs rechazó la sesión ({response.status_code}): {upstream_detail}")
+    signed_url = response.json().get("signed_url")
+    if not signed_url:
+        raise HTTPException(status_code=502, detail="El asistente de voz no devolvió una URL de sesión")
+    from app.voice.conversation_token import conversation_token
+    return {"signed_url": signed_url, "conversation_token": conversation_token(ELEVENLABS_DRIVER_AGENT_ID)}
+
+
 @router.get("/driver/handie/{session_id}/voice-token")
 async def handie_voice_token(
     session_id: str,
@@ -1674,30 +1700,13 @@ async def handie_voice_token(
     )
     last_cancelled = cur.fetchone()
 
-    api_key = os.getenv("ELEVENLABS_API_KEY", "").strip()
-    if not api_key:
-        raise HTTPException(status_code=503, detail="Asistente de voz no configurado")
-    try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            response = await client.get(
-                ELEVENLABS_CONVAI_SIGNED_URL,
-                headers={"xi-api-key": api_key},
-                params={"agent_id": ELEVENLABS_DRIVER_AGENT_ID},
-            )
-    except httpx.RequestError as exc:
-        log.warning("driver_voice_signed_url_unreachable error=%s", type(exc).__name__)
-        raise HTTPException(status_code=502, detail="No se pudo conectar con el asistente de voz") from exc
-    if response.status_code >= 400:
-        upstream_detail = response.text[:500]
-        log.warning("driver_voice_signed_url_rejected status=%s detail=%s", response.status_code, upstream_detail)
-        raise HTTPException(status_code=502, detail=f"ElevenLabs rechazó la sesión ({response.status_code}): {upstream_detail}")
-    signed_url = response.json().get("signed_url")
-    if not signed_url:
-        raise HTTPException(status_code=502, detail="El asistente de voz no devolvió una URL de sesión")
-    from app.voice.conversation_token import conversation_token
+    if demo.enabled():
+        from app.demo.voice import voice_session
+        voice = voice_session("DRIVER")
+    else:
+        voice = await _driver_signed_session()
     return {
-        "signed_url": signed_url,
-        "conversation_token": conversation_token(ELEVENLABS_DRIVER_AGENT_ID),
+        **voice,
         "session_id": session_id,
         "trip_id": session["trip_id"],
         "trip_status": session["status"],

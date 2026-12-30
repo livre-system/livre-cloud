@@ -1,7 +1,7 @@
 """Candado de la demo: no puede escribirle a nadie real ni cobrar.
 
 1. Descarta las claves de WhatsApp, telefonía, voz y pagos aunque alguien las cargue por error.
-2. Bloquea toda conexión saliente que no sea a los mapas o a la IA de texto.
+2. Bloquea toda conexión saliente que no sea a los mapas, a la IA de texto o al permiso de voz de la demo.
 """
 import os
 
@@ -21,7 +21,9 @@ class DemoBlocked(RuntimeError):
     """La demo no se conecta con servicios reales."""
 
 
-def _check(host: str | None) -> None:
+def _check(host: str | None, path: str = "") -> None:
+    if host == "api.elevenlabs.io" and path == "/v1/convai/conversation/token":
+        return
     if str(host or "").lower() not in ALLOWED_HOSTS:
         raise DemoBlocked(f"Demo: conexión bloqueada a {host}")
 
@@ -33,6 +35,9 @@ def install() -> None:
         if name.startswith(BLOCKED_PREFIXES):
             os.environ.pop(name)
     os.environ["OUTBOX_WORKER_ENABLED"] = "false"
+    # Secreto propio de la demo para las herramientas de sus agentes de voz.
+    if os.getenv("LIVRE_DEMO_TOOL_SECRET"):
+        os.environ["ELEVENLABS_CANCEL_TOOL_SECRET"] = os.environ["LIVRE_DEMO_TOOL_SECRET"]
 
     import http.client
 
@@ -45,11 +50,11 @@ def install() -> None:
 
         if name == "handle_async_request":
             async def wrapper(self, request, *args, **kwargs):
-                _check(request.url.host)
+                _check(request.url.host, request.url.path)
                 return await original(self, request, *args, **kwargs)
         else:
             def wrapper(self, request, *args, **kwargs):
-                _check(request.url.host)
+                _check(request.url.host, request.url.path)
                 return original(self, request, *args, **kwargs)
         wrapper._demo = True
         setattr(cls, name, wrapper)
@@ -78,4 +83,4 @@ def install() -> None:
             ws_client.connect.__init__ = ws_init
     except ImportError:
         pass
-    print(">>> [DEMO] candado activo: sin WhatsApp, teléfono, voz ni pagos reales", flush=True)
+    print(">>> [DEMO] candado activo: sin WhatsApp, teléfono, claves de voz ni pagos reales", flush=True)
