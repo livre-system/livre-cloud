@@ -841,3 +841,4 @@ Cuando el dueño pregunte "¿cuándo hicimos un backup?", la respuesta está ac�
 ## Chat del panel en dos archivos (2026-12-30)
 - `app/chat/router.py`: rutas, herramientas y armado de la respuesta. `app/chat/operational.py`: respuestas y contexto con datos verificados. Se movió el código sin cambiarlo.
 - Las herramientas de WhatsApp y el webhook de inicio mandan `x-livre-tool-secret` (agregado el 2026-12-30 con permiso del dueño). El servidor la exige con `LIVRE_TOOL_AUTH=1`; `[TOOL AUTH] clave_ok=` muestra si llega bien. Para volver atrás: `LIVRE_TOOL_AUTH=0`.
+- Direcciones en la demo: no tiene clave de Google, así que las pide a la suite real (`LIVRE_DEMO_MAIN_URL`), sólo por `/mobility/geocode*`.
