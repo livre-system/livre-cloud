@@ -18,6 +18,8 @@ SIMULATED = 9      # choferes que maneja el simulador
 TESTERS = 3        # choferes para entrar con la app
 # Para volver a dejar la demo sin viajes, poner acá la fecha y hora de ese momento.
 RESET_AT = "2026-12-31T15:13:00+00:00"
+# Viajes de las pruebas de funcionamiento: se borran sin tocar los que hizo la gente.
+TEST_TRIPS = tuple(range(875, 885))
 PER_KM, FIXED, AHORRO = Decimal("1610"), Decimal("2153.10"), Decimal("0.75")
 
 
@@ -132,6 +134,13 @@ def reset(cur) -> None:
     print(f">>> [DEMO] viajes viejos borrados: {trips}", flush=True)
 
 
+def remove_tests(cur) -> None:
+    cur.execute("DELETE FROM livre_crm_commissions WHERE trip_id = ANY(%s)", (list(TEST_TRIPS),))
+    cur.execute("DELETE FROM livi_payments WHERE trip_id = ANY(%s)", (list(TEST_TRIPS),))
+    cur.execute("DELETE FROM livi_trips WHERE id = ANY(%s)", (list(TEST_TRIPS),))
+    cur.execute("DELETE FROM livre_crm_passengers WHERE first_name = 'Prueba' AND COALESCE(email, '') NOT LIKE %s", ("%" + DOMAIN,))
+
+
 def run(cur) -> list[dict]:
     """Prepara la base una sola vez. Se niega a tocar una base que ya tenga viajes que no sean de la demo."""
     cur.execute("CREATE TABLE IF NOT EXISTS livre_demo_state (key TEXT PRIMARY KEY, value JSONB NOT NULL)")
@@ -146,6 +155,7 @@ def run(cur) -> list[dict]:
     routes = places.load(cur)
     if seeded:
         reset(cur)
+        remove_tests(cur)
         return routes
     for transport, per_km, fixed in (("1", PER_KM, FIXED), ("2", PER_KM * AHORRO, FIXED * AHORRO)):
         cur.execute("""INSERT INTO livre_quote_profiles (rate_id, transport_type_id, price_per_km, fixed_cost, source)
