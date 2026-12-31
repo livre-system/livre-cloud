@@ -240,8 +240,9 @@ _STAFF = [Depends(require_staff)]
 app.include_router(auth_router)
 app.include_router(demo_bridge.router)
 if demo_enabled():
-    from app.demo import presence as demo_presence
+    from app.demo import payments as demo_payments, presence as demo_presence
     app.include_router(demo_presence.router)
+    app.include_router(demo_payments.router)
 app.include_router(context_router, dependencies=_STAFF)
 app.include_router(memory_router, dependencies=_STAFF)
 app.include_router(compiler_router, dependencies=_STAFF)

@@ -814,7 +814,7 @@ Cuando el dueño pregunte "¿cuándo hicimos un backup?", la respuesta está ac�
 - Voz: agentes propios "Livre DEMO · …" (copias), en `LIVRE_DEMO_VOICE_PASSENGER`, `_DASHBOARD` y `_DRIVER`; `LIVRE_DEMO_TOOL_SECRET` es el secreto de su herramienta. El servidor de la demo no lleva clave de ElevenLabs. Si cambia el guion de un agente real, hay que copiarlo a mano.
 - Mismo número de WhatsApp y teléfono (`app/demo/bridge.py`): quien dice la palabra "demo" al empezar el chat o la llamada queda anotado 3 horas en `livre_demo_testers` de producción (link: `https://wa.me/5492915650870?text=Hola, quiero pedir un viaje de demo`). Si el teléfono tiene un viaje real en curso, no se anota. `LIVRE_DEMO_TESTERS` agrega teléfonos fijos. Lo que escriban o hablen esos teléfonos lo atiende la demo; el resto sigue en la suite real. Mientras un teléfono está anotado no puede pedir viajes reales por ese número. Sacar `LIVRE_DEMO_URL` de producción apaga el puente. Usa además `LIVRE_DEMO_URL` (producción), `LIVRE_DEMO_MAIN_URL` (demo) y `LIVRE_DEMO_RELAY_SECRET` (las dos).
 - `LIVRE_DEMO_ALL=1` en producción deja el número entero (WhatsApp y llamadas) en la demo, sin decir "demo". Para volver a producción: poner `LIVRE_DEMO_ALL=0`; en 3 horas como máximo todos los teléfonos vuelven a la suite real.
-- Los pagos de la demo se aprueban solos; no pasan por Mercado Pago.
+- Los pagos de la demo no pasan por Mercado Pago: abren `pago-demo.html` y el viaje llega a los choferes recién al tocar «Ya pagué» (`app/demo/payments.py`). Los Ahorro que carga la central se aprueban solos.
 - Nunca copiar datos ni claves de producción a la demo.
 
 ## Publicaciones sin corte y control de datos

@@ -1031,7 +1031,7 @@ def _trip_status_message(trip: dict) -> str:
         "searching": "Estamos buscando un vehículo disponible para tu viaje.",
         "scheduled": "Tu viaje quedó programado.",
         "assigned": "Tu viaje fue tomado por un conductor.",
-        "arriving": "Tu conductor está en camino.",
+        "arriving": "Tu conductor ya llegó y te está esperando afuera.",
         "in_progress": "Tu viaje está en curso.",
         "conflict": "Tuvimos un inconveniente con tu viaje y lo estamos resolviendo.",
         "lost": "No encontramos un vehículo disponible para realizar tu viaje.",
