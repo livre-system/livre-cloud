@@ -30,8 +30,9 @@ def test_vacia_una_sola_vez_y_no_toca_cuentas_ni_choferes():
     seed.reset(cur)
     deleted = " ".join(sql for sql in cur.sql if sql.startswith("DELETE"))
     assert "FROM livi_trips WHERE created_at < %s" in deleted
-    for table in ("livre_users", "livre_driver_accounts", "livre_crm_vehicles", "livre_crm_passengers"):
+    for table in ("livre_users", "livre_driver_accounts", "livre_crm_vehicles"):
         assert table not in deleted
+    assert "FROM livre_crm_passengers WHERE COALESCE(email, '') NOT LIKE %s" in deleted
     again = Cursor({"value": seed.RESET_AT})
     seed.reset(again)
     assert not any(sql.startswith("DELETE") for sql in again.sql)

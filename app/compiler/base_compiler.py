@@ -1,9 +1,12 @@
-from datetime import datetime, timezone
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+_DIAS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 
 
 def compile_base_context(sources: dict) -> dict:
-    now = datetime.now(timezone.utc)
-    fecha = now.strftime("%A %d de %B de %Y, %H:%M UTC")
+    now = datetime.now(ZoneInfo("America/Argentina/Buenos_Aires"))
+    fecha = f"{_DIAS[now.weekday()]} {now:%d/%m/%Y, %H:%M} (hora argentina; para las herramientas, hoy es {now:%Y-%m-%d})"
 
     return {
         "type": "base",

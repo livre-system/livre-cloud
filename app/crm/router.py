@@ -1448,11 +1448,7 @@ def driver_shift_closures(
     if date_to:
         filters.append("c.closure_date <= %s"); params.append(date_to)
     if driver_id.strip():
-        try:
-            params.append(uuid.UUID(driver_id.strip()))
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail="driver_id inválido") from exc
-        params[-1] = str(params[-1])
+        params.append(driver_id.strip())
         filters.append("c.driver_user_id = %s")
     where = " WHERE " + " AND ".join(filters) if filters else ""
     cur.execute(f"SELECT count(*) AS total FROM livre_driver_shift_closures c{where}", params)
@@ -1462,8 +1458,8 @@ def driver_shift_closures(
                    c.driver_revenue, c.commission, c.created_at,
                    (SELECT count(*) FROM livi_trips t WHERE t.assigned_driver_user_id::text = c.driver_user_id::text
                       AND t.source = 'street' AND t.status = 'completed'
-                      AND COALESCE(t.updated_at, t.created_at) >= c.closure_date
-                      AND COALESCE(t.updated_at, t.created_at) < c.closure_date + 1)::int AS street_trips,
+                      AND COALESCE(t.updated_at, t.created_at) >= c.closure_date::timestamp AT TIME ZONE 'America/Argentina/Buenos_Aires'
+                      AND COALESCE(t.updated_at, t.created_at) < (c.closure_date + 1)::timestamp AT TIME ZONE 'America/Argentina/Buenos_Aires')::int AS street_trips,
                    c.driver_user_id, COALESCE(u.name, u.username, c.driver_user_id::text) AS driver_name,
                    COALESCE(v.vehicle_labels, ARRAY[]::text[]) AS vehicle_labels
               FROM livre_driver_shift_closures c

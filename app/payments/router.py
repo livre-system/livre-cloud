@@ -112,6 +112,8 @@ def _complete_payment(row: dict) -> dict:
         origen=quote["origen"],
         destino=quote["destino"],
         whatsapp_user=row["whatsapp_user"],
+        whatsapp_phone=quote.get("whatsapp_phone") or "",
+        passenger_name=quote.get("passenger_name") or "",
         user_id=row.get("user_id"),
         service_type_id=str(row["service_type_id"]),
         service_type_name="Livre Ahorro",

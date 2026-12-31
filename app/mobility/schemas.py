@@ -1,8 +1,8 @@
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, BeforeValidator, Field, model_validator
 
 from app.mobility.address import short_address
 
@@ -196,8 +196,8 @@ class DriverShiftClosureCreate(BaseModel):
 
 
 class DriverShiftClosure(BaseModel):
-    # Production tables use UUID identifiers for persisted closures.
-    id: str
+    # El identificador es UUID en la base original y numérico en las bases nuevas.
+    id: Annotated[str, BeforeValidator(str)]
     closure_date: date
     trip_count: int
     total_revenue: float | None = None
