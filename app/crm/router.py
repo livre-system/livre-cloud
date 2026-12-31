@@ -9,7 +9,7 @@ from decimal import Decimal, InvalidOperation
 
 import bcrypt
 from fastapi import APIRouter, Body, Depends, Query, HTTPException
-from app.core.names import display_name
+from app.core.names import display_name, passenger_label
 from app.demo import enabled as demo_enabled
 from app.core.database import get_cursor_dep
 from app.core.jwt import require_auth
@@ -555,9 +555,9 @@ def _local_trip_page(
     filters = []
     params = []
     if q.strip():
-        filters.append("(origen ILIKE %s OR destino ILIKE %s OR whatsapp_user ILIKE %s OR (source = 'street' AND 'viaje de la calle' ILIKE %s))")
+        filters.append("(origen ILIKE %s OR destino ILIKE %s OR whatsapp_user ILIKE %s OR passenger_name ILIKE %s OR (source = 'street' AND 'viaje de la calle' ILIKE %s))")
         term = "%" + q.strip() + "%"
-        params.extend([term] * 4)
+        params.extend([term] * 5)
     if state.strip():
         requested = {value.strip() for value in state.split("-") if value.strip()}
         state_clauses = []
@@ -600,8 +600,8 @@ def _local_trip_page(
     summary_filters = []
     summary_params = []
     if q.strip():
-        summary_filters.append("(origen ILIKE %s OR destino ILIKE %s OR whatsapp_user ILIKE %s OR (source = 'street' AND 'viaje de la calle' ILIKE %s))")
-        summary_params.extend(["%" + q.strip() + "%"] * 4)
+        summary_filters.append("(origen ILIKE %s OR destino ILIKE %s OR whatsapp_user ILIKE %s OR passenger_name ILIKE %s OR (source = 'street' AND 'viaje de la calle' ILIKE %s))")
+        summary_params.extend(["%" + q.strip() + "%"] * 5)
     if date_from:
         summary_filters.append(f"{local_created_at} >= %s::date")
         summary_params.append(date_from)
@@ -642,7 +642,7 @@ def _local_trip_page(
     cur.execute(f"SELECT count(*) AS total FROM livi_trips{where}", params)
     total = int(cur.fetchone()["total"])
     cur.execute(
-        f"""SELECT id, origen, destino, whatsapp_user, status,
+        f"""SELECT id, origen, destino, whatsapp_user, passenger_name, status,
                    assigned_driver_user_id, tracking_driver_name,
                    tracking_plate, tracking_vehicle_model, tracking_vehicle_color,
                    service_type_id, service_type_name, scheduled_at, source,
@@ -653,7 +653,8 @@ def _local_trip_page(
             ORDER BY created_at DESC LIMIT %s OFFSET %s""",
         params + [size, (page - 1) * size],
     )
-    items = [{**row, "driverFirstName": display_name(row.get("tracking_driver_name"))} for row in cur.fetchall()]
+    items = [{**row, "driverFirstName": display_name(row.get("tracking_driver_name")),
+              "passengerFirstName": passenger_label(row)} for row in cur.fetchall()]
     return {
         "source": "livre", "items": items, "page": page, "size": size,
         "total": total, "totals": totals, "distribution": _trip_distribution(cur),
@@ -1512,8 +1513,8 @@ def _travel_history_page(
     filters, params = [], []
     if q.strip():
         term = f"%{q.strip()}%"
-        filters.append("(t.origen ILIKE %s OR t.destino ILIKE %s OR t.whatsapp_user ILIKE %s OR COALESCE(u.name, u.username, '') ILIKE %s OR COALESCE(t.tracking_plate, '') ILIKE %s OR (t.source = 'street' AND 'viaje de la calle' ILIKE %s))")
-        params.extend([term] * 6)
+        filters.append("(t.origen ILIKE %s OR t.destino ILIKE %s OR t.whatsapp_user ILIKE %s OR t.passenger_name ILIKE %s OR COALESCE(u.name, u.username, '') ILIKE %s OR COALESCE(t.tracking_plate, '') ILIKE %s OR (t.source = 'street' AND 'viaje de la calle' ILIKE %s))")
+        params.extend([term] * 7)
     if state.strip():
         states = [value.strip() for value in state.split(",") if value.strip()]
         if states:
@@ -1538,7 +1539,7 @@ def _travel_history_page(
     cur.execute(f"SELECT count(*) AS total {from_sql}{where}", params)
     total = int(cur.fetchone()["total"])
     cur.execute(
-        f"""SELECT t.id, t.created_at, t.updated_at, t.origen, t.destino, t.whatsapp_user,
+        f"""SELECT t.id, t.created_at, t.updated_at, t.origen, t.destino, t.whatsapp_user, t.passenger_name,
                    t.status, t.assigned_driver_user_id, COALESCE(u.name, u.username) AS tracking_driver_name,
                    t.tracking_plate, t.tracking_vehicle_model, t.service_type_id,
                    COALESCE(t.service_type_name, CASE t.service_type_id::text WHEN '1' THEN 'Livre Express' WHEN '2' THEN 'Livre Ahorro' END) AS service_type_name,
@@ -1563,7 +1564,8 @@ def _travel_history_page(
              LIMIT %s OFFSET %s""",
         params + [size, (page - 1) * size],
     )
-    items = [{**row, "driverFirstName": display_name(row.get("tracking_driver_name"))} for row in cur.fetchall()]
+    items = [{**row, "driverFirstName": display_name(row.get("tracking_driver_name")),
+              "passengerFirstName": passenger_label(row)} for row in cur.fetchall()]
     cur.execute(
         f"""SELECT COALESCE(SUM(gross_amount), 0) AS gross_amount,
                    COALESCE(SUM(commission_amount), 0) AS commission_amount,

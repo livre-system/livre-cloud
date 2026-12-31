@@ -179,20 +179,9 @@ def _clean() -> None:
         cur.execute("DELETE FROM livre_trip_location_history WHERE recorded_at < NOW() - INTERVAL '10 days'")
 
 
-def _remove_invented(cur) -> int:
-    """Saca los pedidos que inventaba la versión anterior; conserva los que atendió un chofer humano."""
-    cur.execute("""DELETE FROM livi_trips WHERE conversation_id LIKE 'demo-live-%%'
-                    AND (assigned_driver_user_id IS NULL OR assigned_driver_user_id LIKE 'demo-sim-%%') RETURNING id""")
-    ids = [row["id"] for row in cur.fetchall()]
-    if ids:
-        cur.execute("DELETE FROM livre_trip_location_history WHERE trip_id = ANY(%s)", (ids,))
-    return len(ids)
-
-
 def _prepare() -> Simulator:
     with get_cursor() as cur:
         routes = seed.run(cur)
-        print(f">>> [DEMO] pedidos inventados retirados: {_remove_invented(cur)}", flush=True)
     simulator = Simulator(routes)
     simulator.start()
     return simulator

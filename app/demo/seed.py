@@ -1,8 +1,6 @@
 """Datos inventados de la demo. Ningún nombre, teléfono, DNI o patente es de una persona real."""
 import json
 import os
-import random
-from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import bcrypt
@@ -18,7 +16,8 @@ COLORS = ["Blanco", "Gris", "Negro", "Azul", "Rojo"]
 DOMAIN = "@demo.livre.app"
 SIMULATED = 9      # choferes que maneja el simulador
 TESTERS = 3        # choferes para entrar con la app
-HISTORY_DAYS = 30
+# Para volver a dejar la demo sin viajes, poner acá la fecha y hora de ese momento.
+RESET_AT = "2026-12-31T00:00:00+00:00"
 PER_KM, FIXED, AHORRO = Decimal("1610"), Decimal("2153.10"), Decimal("0.75")
 
 
@@ -62,7 +61,7 @@ def accounts(cur) -> None:
         _user(cur, f"demo-chofer-{n}", f"chofer{n}{DOMAIN}", f"Chofer {n} Demo", password_hash)
 
 
-def _people(cur, rng) -> list[dict]:
+def _people(cur) -> list[dict]:
     owners = []
     for n in range(6):
         cur.execute("""INSERT INTO livre_crm_vehicle_owners (first_name, last_name, identification, email, phone, city, province, street, street_number)
@@ -111,59 +110,22 @@ def _clients(cur) -> list[dict]:
     return clients
 
 
-def _history(cur, rng, drivers, clients, routes) -> int:
-    now, total = datetime.now(timezone.utc), 0
-    for day in range(HISTORY_DAYS, -1, -1):
-        for _ in range(rng.randint(14, 26)):
-            hour = rng.choices(range(24), weights=[2, 1, 1, 1, 1, 2, 4, 7, 9, 7, 6, 7, 9, 8, 5, 5, 6, 8, 9, 9, 8, 6, 4, 3])[0]
-            created = (now - timedelta(days=day)).replace(hour=(hour + 3) % 24, minute=rng.randint(0, 59), second=rng.randint(0, 59))
-            route = rng.choice(routes)
-            minutes = 6 + route["km"] * 3
-            ended = created + timedelta(minutes=minutes)
-            if ended > now:
-                continue
-            driver, client = rng.choice(drivers), rng.choice(clients)
-            source = rng.choices(["whatsapp", "web", "street"], weights=[6, 2, 2])[0]
-            service = "1" if source == "street" or rng.random() < 0.7 else "2"
-            status = "completed" if source == "street" else rng.choices(["completed", "cancelled", "lost"], weights=[88, 9, 3])[0]
-            taken = status == "completed"
-            amount = fare(route["km"], service)
-            cur.execute(
-                """INSERT INTO livi_trips
-                       (conversation_id, origen, destino, origen_latitude, origen_longitude, destino_latitude, destino_longitude,
-                        whatsapp_user, whatsapp_phone, passenger_name, passenger_id, status, source, activity_type,
-                        service_type_id, service_type_name, fare, original_fare, final_fare, fare_source, route_distance_km,
-                        assigned_driver_user_id, tracking_driver_name, tracking_plate, tracking_vehicle_model, tracking_vehicle_color,
-                        vehicle_id, owner_id, driver_user_id, payment_status, payment_method, created_at, updated_at)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'real',%s,%s,%s,%s,%s,'official',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
-                   RETURNING id""",
-                (f"demo-{day}-{total}", route["origin"], route["destination"], *route["from"], *route["to"],
-                 None if source == "street" else client["phone"].lstrip("+"), "" if source == "street" else client["phone"],
-                 "Pasajero de la calle" if source == "street" else client["name"], None if source == "street" else client["id"],
-                 status, source, service, "Livre Express" if service == "1" else "Livre Ahorro", amount, amount, amount, route["km"],
-                 driver["id"] if taken else None, driver["name"] if taken else None, driver["plate"] if taken else None,
-                 driver["model"] if taken else None, driver["color"] if taken else None,
-                 driver["vehicle_id"] if taken else None, driver["owner_id"] if taken else None,
-                 driver["id"] if taken else None,
-                 "paid" if taken else None, ("cash" if service == "1" else "mercadopago") if taken else None, created, ended))
-            trip_id = cur.fetchone()["id"]
-            total += 1
-            if not taken:
-                continue
-            if day <= 7:
-                points = route["points"]
-                step = max(1, len(points) // 40)
-                sampled = points[::step] + ([points[-1]] if (len(points) - 1) % step else [])
-                begin = created + timedelta(minutes=5)
-                cur.executemany(
-                    """INSERT INTO livre_trip_location_history (trip_id, driver_user_id, latitude, longitude, recorded_at)
-                       VALUES (%s, %s, %s, %s, %s)""",
-                    [(trip_id, driver["id"], lat, lon, begin + (ended - begin) * i / max(1, len(sampled) - 1)) for i, (lat, lon) in enumerate(sampled)])
-            if service == "1" and day > 15:
-                cur.execute("""INSERT INTO livre_crm_commissions (trip_id, vehicle, vehicle_model, total, commission, commission_percent, settled_at)
-                               VALUES (%s, %s, %s, %s, %s, 15, %s)""",
-                            (trip_id, driver["plate"], driver["model"], amount, (amount * Decimal("0.15")).quantize(Decimal("0.01")), ended + timedelta(days=2)))
-    return total
+def reset(cur) -> None:
+    """Vacía una sola vez los viajes y charlas anteriores a RESET_AT; quedan cuentas, choferes, vehículos, propietarios y clientes."""
+    cur.execute("SELECT value FROM livre_demo_state WHERE key = 'vaciado'")
+    row = cur.fetchone()
+    if row and row["value"] == RESET_AT:
+        return
+    # Primero lo que no se borra solo junto con el viaje.
+    cur.execute("DELETE FROM livre_crm_commissions WHERE trip_id IN (SELECT id FROM livi_trips WHERE created_at < %s)", (RESET_AT,))
+    for table in ("livi_payments", "livi_whatsapp_quotes", "chat_messages", "chats"):
+        cur.execute(f"DELETE FROM {table} WHERE created_at < %s", (RESET_AT,))
+    cur.execute("DELETE FROM chat_operational_context WHERE updated_at < %s", (RESET_AT,))
+    cur.execute("DELETE FROM livi_trips WHERE created_at < %s RETURNING id", (RESET_AT,))
+    trips = len(cur.fetchall())
+    cur.execute("""INSERT INTO livre_demo_state (key, value) VALUES ('vaciado', %s::jsonb)
+                   ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value""", (json.dumps(RESET_AT),))
+    print(f">>> [DEMO] viajes viejos borrados: {trips}", flush=True)
 
 
 def run(cur) -> list[dict]:
@@ -179,16 +141,16 @@ def run(cur) -> list[dict]:
     accounts(cur)
     routes = places.load(cur)
     if seeded:
+        reset(cur)
         return routes
-    rng = random.Random(20261230)
     for transport, per_km, fixed in (("1", PER_KM, FIXED), ("2", PER_KM * AHORRO, FIXED * AHORRO)):
         cur.execute("""INSERT INTO livre_quote_profiles (rate_id, transport_type_id, price_per_km, fixed_cost, source)
                        SELECT 6243, %s, %s, %s, 'demo' WHERE NOT EXISTS (SELECT 1 FROM livre_quote_profiles WHERE transport_type_id::text = %s)""",
                     (transport, per_km, fixed, transport))
     cur.execute("UPDATE livre_tariff_configuration SET premium_price_per_km = %s, premium_fixed_cost = %s, ahorro_discount_percentage = 25 WHERE id = 1",
                 (PER_KM, FIXED))
-    drivers = _people(cur, rng)
-    trips = _history(cur, rng, drivers, _clients(cur), routes)
-    cur.execute("INSERT INTO livre_demo_state (key, value) VALUES ('seeded', %s::jsonb)", (json.dumps({"trips": trips}),))
-    print(f">>> [DEMO] datos inventados listos: {len(drivers)} choferes, {trips} viajes", flush=True)
+    drivers = _people(cur)
+    clients = _clients(cur)
+    cur.execute("INSERT INTO livre_demo_state (key, value) VALUES ('seeded', %s::jsonb)", (json.dumps({"clients": len(clients)}),))
+    print(f">>> [DEMO] datos inventados listos: {len(drivers)} choferes, {len(clients)} clientes", flush=True)
     return routes
