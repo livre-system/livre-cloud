@@ -19,7 +19,7 @@ TESTERS = 3        # choferes para entrar con la app
 # Para volver a dejar la demo sin viajes, poner acá la fecha y hora de ese momento.
 RESET_AT = "2026-12-31T15:13:00+00:00"
 # Viajes de las pruebas de funcionamiento: se borran sin tocar los que hizo la gente.
-TEST_TRIPS = (*range(875, 885), 886, 887, 888, 892, 893, 896, 897)
+TEST_TRIPS = (*range(875, 885), 886, 887, 888, 892, 893, 896, 897, 902)
 PER_KM, FIXED, AHORRO = Decimal("1610"), Decimal("2153.10"), Decimal("0.75")
 
 

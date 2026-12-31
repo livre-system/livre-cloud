@@ -34,7 +34,7 @@ Suite de remises/taxis para una cooperativa de Bahía Blanca. Cuatro repos en la
 - El dueño prueba primero en Safari del iPhone.
 - NO generar una APK por cada cambio.
 - Evitar tocar `android/`, `tools/verify_release.py` y el workflow de la APK: tocarlos dispara un build en GitHub Actions.
-- Generar la APK solo cuando la pidan (subir versionCode/versionName). La última es la v23.
+- Generar la APK solo cuando la pidan (subir versionCode/versionName). La última es la v24 (oficial y demo).
 - No cambiar el workflow para publicar releases de GitHub.
 - En la web, cuando cambia un archivo, subir su versión de caché (`?v=` en el HTML y el nombre de caché en `sw.js`).
 
