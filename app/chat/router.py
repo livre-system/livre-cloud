@@ -480,6 +480,7 @@ Actuar:
 - Los viajes Express y Ahorro que crea la central no necesitan pago previo.
 
 Datos: las direcciones son de Bahía Blanca, incluye Cerri e Ingeniero White, salvo que nombren otra localidad; no preguntes la ciudad. Convertí "ayer" o "esta semana" a fechas AAAA-MM-DD según la fecha de arriba. Si falta un dato, preguntá solo ese y no vuelvas a pedir los que ya te dieron. Si una búsqueda no encuentra nada o una herramienta falla, decilo tal cual. Nunca inventes nombres, patentes, montos ni estados.
+A choferes y pasajeros nombralos solo por el primer nombre. Agregá el apellido únicamente para distinguir a dos que se llaman igual.
 """
 
 
