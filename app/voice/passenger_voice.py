@@ -159,7 +159,8 @@ def _api_key() -> str:
 
 # Sin cuenta: cada conexión gasta ElevenLabs, así que se limita por IP.
 _ANON_WINDOW_SECONDS = 3600
-_ANON_MAX_SESSIONS = 12
+# La app abre a Livi sola al entrar, y varios celulares pueden salir por la misma conexión.
+_ANON_MAX_SESSIONS = 40
 _anon_sessions: dict[str, list[float]] = {}
 
 
