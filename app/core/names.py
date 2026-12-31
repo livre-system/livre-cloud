@@ -103,3 +103,16 @@ def split_name(value: str | None) -> tuple[str, str]:
         if word.casefold() == given.casefold():
             return given, " ".join(words[:i] + words[i + 1:])
     return given, ""
+
+
+_NO_NAME = {"", "pasajero", "pasajero web", "pasajero de prueba"}
+
+
+def passenger_label(trip) -> str | None:
+    """Cómo se muestra el pasajero en el panel: su nombre; si no lo dejó, el teléfono."""
+    if trip.get("source") == "street":
+        return "Pasajero de la calle"
+    name = str(trip.get("passenger_name") or "").strip()
+    if name.casefold() not in _NO_NAME and not name.lstrip("+").replace(" ", "").isdigit():
+        return display_name(name)
+    return trip.get("whatsapp_user") or trip.get("passenger_key") or None

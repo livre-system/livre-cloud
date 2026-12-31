@@ -17,7 +17,7 @@ import json
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request, Response
 
 from app import demo
-from app.core.names import display_name, first_name
+from app.core.names import display_name, first_name, passenger_label
 from app.core.database import get_cursor, get_cursor_dep
 from app.core.staff import require_staff
 from app.core.jwt import optional_auth, require_auth, require_driver
@@ -798,13 +798,13 @@ def crm_passenger_messages(cur=Depends(get_cursor_dep), user: dict = Depends(_re
     cur.execute(
         """SELECT m.id, m.trip_id, m.channel, m.sender_role, m.sender_id, m.body, m.created_at,
                   t.origen, t.destino, t.status AS trip_status, t.whatsapp_user AS passenger_key,
-                  t.tracking_driver_name AS driver_name
+                  t.passenger_name, t.source, t.tracking_driver_name AS driver_name
            FROM livre_trip_messages m
            JOIN livi_trips t ON t.id = m.trip_id
            WHERE m.channel = 'passenger_chat'
            ORDER BY m.created_at DESC LIMIT 200"""
     )
-    return _with_driver_first_name(cur.fetchall())
+    return [{**row, "passengerFirstName": passenger_label(row)} for row in _with_driver_first_name(cur.fetchall())]
 
 
 def _driver_trip_or_404(cur, trip_id: int, user: dict, include_terminal: bool = False):
