@@ -28,6 +28,7 @@ CHECKS = {
     "terminados_sin_precio": "SELECT count(*) AS n FROM livi_trips WHERE status = 'completed' AND COALESCE(final_fare, fare, 0) = 0 AND activity_type = 'real'",
     "terminados_sin_chofer": "SELECT count(*) AS n FROM livi_trips WHERE status = 'completed' AND assigned_driver_user_id IS NULL AND activity_type = 'real'",
     "terminados": "SELECT count(*) AS n FROM livi_trips WHERE status = 'completed' AND activity_type = 'real'",
+    "mensajes_central": "SELECT count(*) AS n FROM livre_central_messages",
 }
 
 
