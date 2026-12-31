@@ -43,7 +43,12 @@ def test_lo_toma_un_auto_si_no_hay_nadie_si_no_lo_quiso_o_si_paso_mucho(monkeypa
 
 def test_conectado_es_quien_consulta_aunque_no_mande_ubicacion(monkeypatch):
     monkeypatch.setattr(presence, "_seen", {})
-    presence.seen("demo-chofer-1")
+    cur = Cursor([])
+    presence.seen(cur, "demo-chofer-1")
+    assert "SET operational_status = 'available'" in cur.last
+    cur.last = ""
+    presence.seen(cur, "demo-chofer-1")
+    assert not cur.last  # si después se pone Fuera de servicio, se respeta
     assert presence.connected() == ["demo-chofer-1"]
     presence._seen["demo-chofer-1"] -= presence.ALIVE + 1
     assert presence.connected() == []

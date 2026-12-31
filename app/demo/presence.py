@@ -15,7 +15,10 @@ _seen: dict[str, float] = {}
 router = APIRouter(prefix="/demo", tags=["demo"])
 
 
-def seen(driver_id: str) -> None:
+def seen(cur, driver_id: str) -> None:
+    """Anota que está conectado. Al abrir la app queda Disponible: si no, quien prueba no recibe ningún viaje."""
+    if str(driver_id) not in connected():
+        cur.execute("UPDATE livre_driver_accounts SET operational_status = 'available' WHERE user_id = %s AND operational_status <> 'available'", (driver_id,))
     _seen[str(driver_id)] = time.monotonic()
 
 
