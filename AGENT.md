@@ -849,3 +849,8 @@ Cuando el dueño pregunte "¿cuándo hicimos un backup?", la respuesta está ac�
 - `livi-live.js` es el mismo archivo en las tres apps: cambiarlo igual en las tres y subir la versión.
 - OpenAI cobra por minuto conectado, también en silencio: la app corta sola (pasajeros 2 min, panel 3, conductor 5). No usar `wake_policy`: en pausa no lee los avisos.
 - `acknowledgement_delay_ms` admite 800 como máximo.
+
+## Demo: el viaje es de quien prueba (2026-12-31)
+- Con un chofer de prueba conectado (`app/demo/presence.py`: la app consulta sus viajes), los autos simulados esperan 5 minutos antes de tomar un viaje. Si toca «No aceptar» o no hay nadie, lo toman a los 12 segundos. No depende del GPS.
+- Al abrir la app, el chofer de prueba queda Disponible.
+- `livre-conductor/js/demo-gps.js`: sin ubicación en Bahía Blanca, un auto de prueba recorre la ruta real. Sólo corre en las direcciones `livre-demo-*`.
