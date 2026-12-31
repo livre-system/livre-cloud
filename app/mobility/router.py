@@ -22,6 +22,7 @@ from app.core.names import display_name, first_name, passenger_label
 from app.core.database import get_cursor, get_cursor_dep
 from app.core.staff import require_staff
 from app.core.jwt import optional_auth, require_auth, require_driver
+from app.demo import enabled as demo_enabled, presence as demo_presence
 from app.crm.router import _require_crm_operator
 from app.core.rate_limit import client_key, gps_limiter, trip_action_limiter
 from app.core.operational_events import record_trip_event
@@ -1170,6 +1171,8 @@ def update_driver_operational_status(
 @router.get("/driver/trips", response_model=list[DriverTrip])
 def driver_trips(cur=Depends(get_cursor_dep), user: dict = Depends(require_driver)):
     """Lists open trips available to this conductor and trips already assigned to them."""
+    if demo_enabled():
+        demo_presence.seen(user["id"])
     # Un viaje que agotó la ventana de búsqueda pasa a Perdidas sólo cuando
     # tampoco existe ningún conductor disponible en toda la flota.
     scheduled_lead_minutes = max(30, int(os.getenv("SCHEDULED_TRIP_LEAD_MINUTES", "40")))
