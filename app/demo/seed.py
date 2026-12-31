@@ -121,6 +121,10 @@ def reset(cur) -> None:
     for table in ("livi_payments", "livi_whatsapp_quotes", "chat_messages", "chats"):
         cur.execute(f"DELETE FROM {table} WHERE created_at < %s", (RESET_AT,))
     cur.execute("DELETE FROM chat_operational_context WHERE updated_at < %s", (RESET_AT,))
+    for table in ("livre_driver_shift_closures", "livre_handie_sessions"):
+        cur.execute(f"DELETE FROM {table} WHERE created_at < %s", (RESET_AT,))
+    # Clientes que quedaron de pruebas; los de muestra tienen correo de la demo.
+    cur.execute("DELETE FROM livre_crm_passengers WHERE COALESCE(email, '') NOT LIKE %s", ("%" + DOMAIN,))
     cur.execute("DELETE FROM livi_trips WHERE created_at < %s RETURNING id", (RESET_AT,))
     trips = len(cur.fetchall())
     cur.execute("""INSERT INTO livre_demo_state (key, value) VALUES ('vaciado', %s::jsonb)

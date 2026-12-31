@@ -801,7 +801,7 @@ def _get_whatsapp_quote(quote_id: str | None, conversation_id: str, whatsapp_use
         if quote_id:
             cur.execute(
                 """
-                SELECT quote_id, origen, destino, options, passenger_name
+                SELECT quote_id, origen, destino, options, passenger_name, whatsapp_phone
                 FROM livi_whatsapp_quotes
                 WHERE quote_id = %s
                   AND source = %s AND consumed_at IS NULL AND created_at > NOW() - INTERVAL '2 hours'
@@ -814,7 +814,7 @@ def _get_whatsapp_quote(quote_id: str | None, conversation_id: str, whatsapp_use
                 return row
         cur.execute(
             """
-            SELECT quote_id, origen, destino, options, passenger_name
+            SELECT quote_id, origen, destino, options, passenger_name, whatsapp_phone
             FROM livi_whatsapp_quotes
             WHERE conversation_id = %s
               AND source = %s AND consumed_at IS NULL AND created_at > NOW() - INTERVAL '2 hours'
@@ -832,7 +832,7 @@ def _get_whatsapp_quote(quote_id: str | None, conversation_id: str, whatsapp_use
             return None
         cur.execute(
             """
-            SELECT quote_id, origen, destino, options, passenger_name
+            SELECT quote_id, origen, destino, options, passenger_name, whatsapp_phone
             FROM livi_whatsapp_quotes
             WHERE whatsapp_user = %s
               AND source = %s AND consumed_at IS NULL AND created_at > NOW() - INTERVAL '2 hours'

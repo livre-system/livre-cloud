@@ -632,7 +632,7 @@ def list_trips(estado: str = "", desde: str = "", hasta: str = "", limite: int =
         where.append("t.created_at >= now() - interval '15 days'")
     try:
         with get_cursor() as cur:
-            cur.execute(f"SELECT t.status, COUNT(*) AS n FROM livi_trips t WHERE {' AND '.join(where)} GROUP BY t.status", params)
+            cur.execute(f"SELECT t.status, COUNT(*) AS n, COALESCE(SUM(COALESCE(t.original_fare, t.fare)), 0) AS total FROM livi_trips t WHERE {' AND '.join(where)} GROUP BY t.status", params)
             counts = cur.fetchall()
             cur.execute(
                 f"""SELECT t.id, t.status, t.origen, t.destino, t.created_at, t.scheduled_at,
@@ -646,7 +646,8 @@ def list_trips(estado: str = "", desde: str = "", hasta: str = "", limite: int =
         period = f"del {desde or 'inicio'} al {hasta or 'hoy'}" if (desde or hasta) else "últimos 15 días"
         total = sum(c["n"] for c in counts)
         summary = ", ".join(f"{_STATE_LABEL.get(c['status'], c['status'])}: {c['n']}" for c in counts) or "ninguno"
-        lines = [f"Viajes ({period}{', estado ' + estado if statuses else ''}): {total}. Por estado: {summary}."]
+        billed = sum(c["total"] for c in counts if c["status"] in ("completed", "done"))
+        lines = [f"Viajes ({period}{', estado ' + estado if statuses else ''}): {total}. Por estado: {summary}. Facturado en finalizados: ARS {billed}."]
         for r in rows:
             when = _hora(r.get("created_at"))
             lines.append(f"- #{r['id']} {when} {_STATE_LABEL.get(r['status'], r['status'])}: {r.get('origen') or '?'} → {r.get('destino') or '?'}"
