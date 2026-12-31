@@ -239,6 +239,9 @@ app.add_middleware(
 _STAFF = [Depends(require_staff)]
 app.include_router(auth_router)
 app.include_router(demo_bridge.router)
+if demo_enabled():
+    from app.demo import presence as demo_presence
+    app.include_router(demo_presence.router)
 app.include_router(context_router, dependencies=_STAFF)
 app.include_router(memory_router, dependencies=_STAFF)
 app.include_router(compiler_router, dependencies=_STAFF)

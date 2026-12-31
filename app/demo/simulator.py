@@ -11,12 +11,12 @@ import time
 
 from app.core.database import get_cursor
 from app.core.operational_events import record_trip_event
-from app.demo import places, seed
+from app.demo import places, presence, seed
 
 TICK = 8
 SPEED = 11.0          # metros por segundo, unos 40 km/h
-HUMAN_WAIT = 60       # con un chofer humano libre, segundos que se lo espera antes de que tome el viaje un auto simulado
-ALONE_WAIT = 12       # sin choferes humanos conectados
+HUMAN_WAIT = 300      # con un chofer de prueba conectado y libre, segundos que se lo espera antes de que tome el viaje un auto simulado
+ALONE_WAIT = 12       # sin choferes de prueba conectados, o si ninguno lo quiso
 KEEP_DAYS = 45
 
 
@@ -131,22 +131,26 @@ class Simulator:
                               event_type="status_changed", previous_status=trip["status"], new_status=status)
 
     def _take_waiting(self, cur, state: dict) -> None:
-        cur.execute("""SELECT 1 FROM livre_driver_accounts a
-                        WHERE a.active = TRUE AND a.user_id NOT LIKE 'demo-sim-%%' AND a.operational_status = 'available'
-                          AND a.location_updated_at > NOW() - INTERVAL '2 minutes'
+        cur.execute("""SELECT a.user_id FROM livre_driver_accounts a
+                        WHERE a.active = TRUE AND a.user_id = ANY(%s) AND a.user_id NOT LIKE 'demo-sim-%%'
+                          AND a.operational_status <> 'out_of_service'
                           AND NOT EXISTS (SELECT 1 FROM livi_trips t WHERE t.assigned_driver_user_id = a.user_id
-                                           AND t.status IN ('assigned', 'arriving', 'in_progress')) LIMIT 1""")
-        wait = HUMAN_WAIT if cur.fetchone() else ALONE_WAIT
+                                           AND t.status IN ('assigned', 'arriving', 'in_progress'))""", (presence.connected(),))
+        humans = {row["user_id"] for row in cur.fetchall()}
         # FOR UPDATE SKIP LOCKED: si un chofer humano lo está aceptando en este instante, es suyo.
-        cur.execute("""SELECT id, status, origen_latitude, origen_longitude FROM livi_trips t
+        cur.execute("""SELECT id, status, origen_latitude, origen_longitude,
+                               COALESCE(scheduled_at, GREATEST(created_at, COALESCE(paid_at, created_at))) > NOW() - (%s || ' seconds')::interval AS recent
+                          FROM livi_trips t
                         WHERE assigned_driver_user_id IS NULL AND origen_latitude IS NOT NULL AND destino_latitude IS NOT NULL
                           AND ((status = 'searching' AND GREATEST(created_at, COALESCE(paid_at, created_at)) < NOW() - (%s || ' seconds')::interval)
                                OR (status = 'scheduled' AND scheduled_at <= NOW()))
                           AND created_at > NOW() - INTERVAL '2 days'
-                        ORDER BY created_at LIMIT 3 FOR UPDATE SKIP LOCKED""", (str(wait),))
+                        ORDER BY created_at LIMIT 10 FOR UPDATE SKIP LOCKED""", (str(HUMAN_WAIT), str(ALONE_WAIT)))
         for trip in cur.fetchall():
             cur.execute("SELECT driver_user_id FROM livre_trip_driver_exclusions WHERE trip_id = %s", (trip["id"],))
             excluded = {row["driver_user_id"] for row in cur.fetchall()}
+            if trip["recent"] and humans - excluded:
+                continue
             free = [car for car in self.cars if not car.trip and state.get(car.id) == "available" and car.id not in excluded]
             if not free:
                 return
