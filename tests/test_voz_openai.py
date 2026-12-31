@@ -50,9 +50,8 @@ def test_pasajero_con_viaje_abierto_arranca_por_ese_viaje():
     assert greeting == "Hola, soy Livi. Va Paula."
 
 
-def test_solo_el_chofer_queda_en_pausa_con_silencio():
-    assert "wake_policy" in live.driver_session("Lucas", "u1")[0]
-    assert "wake_policy" not in live.dashboard_session("u1")[0]
+def test_no_se_usa_la_pausa_paga_de_openai():
+    assert not {"wake_policy", "idle_timeout_s"} & set(live.driver_session("Lucas", "u1")[0])
 
 
 def test_saludo_del_chofer():

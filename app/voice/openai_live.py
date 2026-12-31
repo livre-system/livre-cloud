@@ -72,6 +72,7 @@ Nunca digas que una acción está hecha si no llamaste a su herramienta en ese m
 DRIVER_VOICE = """Hablás con un conductor de Livre que se llama {name}, muchas veces mientras maneja: sé todavía más breve.
 Después del saludo esperá a que cuente qué le pasa. No le leas el viaje, la tarifa ni las novedades si no lo pide o si no hace falta para su problema.
 Podés ayudarlo con su viaje actual, lo que pasó con el anterior, mandarle un mensaje al pasajero, devolver un viaje que todavía no empezó y resolver un problema durante el viaje.
+Si pregunta por su viaje, decile en qué estado está, a quién busca, dónde y a dónde va. El teléfono, el pago y la tarifa, solo si los pide.
 Para cerrar un viaje, él toca "Finalizar viaje" y la pantalla le dice cuánto cobrar.
 Es manos libres: no cortes la conversación. Si hay una emergencia médica o riesgo de vida, decile que llame al 911 o al 107."""
 
@@ -134,8 +135,8 @@ def _pace(speed: str) -> str:
     return "\nHablá a un ritmo un poco más rápido que lo normal." if speed in {"1.15", "1.2"} else ""
 
 
-def _session(voice: str, back: str, tools: list[dict], user_key: str, hands_free: bool) -> dict:
-    session = {
+def _session(voice: str, back: str, tools: list[dict], user_key: str) -> dict:
+    return {
         "model": os.getenv("LIVI_LIVE_MODEL", "gpt-live-1.2"),
         "instructions": voice,
         "audio": {"output": {"voice": os.getenv("LIVI_LIVE_VOICE", "calandria")}},
@@ -161,29 +162,27 @@ def _session(voice: str, back: str, tools: list[dict], user_key: str, hands_free
         }},
         "safety_identifier": hashlib.sha256(f"livre:{user_key}".encode()).hexdigest()[:32],
         "store": False,
+        # Sin la pausa de OpenAI a propósito: en pausa cobra igual y no lee los avisos.
+        # El silencio lo corta la app (idleCloseMs en livi-live.js).
     }
-    if hands_free:
-        # El chofer deja a Livi abierta todo el turno: en silencio queda en pausa, que cuesta menos.
-        session["wake_policy"] = {"type": "speech"}
-        session["idle_timeout_s"] = int(os.getenv("LIVI_LIVE_IDLE_SECONDS", "20"))
-    return session
 
 
 def driver_session(name: str, user_key: str, speed: str = "1") -> tuple[dict, str]:
     name = name or "conductor"
+    greeting = f"Hola {name}, ¿qué problema estás teniendo?"
     voice = VOICE_RULES + DRIVER_VOICE.format(name=name) + _pace(speed)
-    return _session(voice, BACK_RULES + DRIVER_BACK, DRIVER_TOOLS, user_key, True), f"Hola {name}, ¿qué problema estás teniendo?"
+    return _session(voice, BACK_RULES + DRIVER_BACK, DRIVER_TOOLS, user_key), greeting
 
 
 def passenger_session(name: str, user_key: str, trip: str = "", greeting: str = "") -> tuple[dict, str]:
     trip = " ".join(trip.split()) or "sin viaje abierto"
     voice = VOICE_RULES + PASSENGER_VOICE.format(name=f" que se llama {name}" if name and name != "Pasajero" else "", trip=trip)
     greeting = " ".join(greeting.split()) or "Hola, soy Livi. ¿A dónde querés ir? Decime el origen y el destino."
-    return _session(voice, BACK_RULES + PASSENGER_BACK.format(trip=trip), passenger_tools(), user_key, False), greeting
+    return _session(voice, BACK_RULES + PASSENGER_BACK.format(trip=trip), passenger_tools(), user_key), greeting
 
 
 def dashboard_session(user_key: str, speed: str = "1") -> tuple[dict, str]:
-    return (_session(VOICE_RULES + DASHBOARD_VOICE + _pace(speed), BACK_RULES + DASHBOARD_BACK, DASHBOARD_TOOLS, user_key, False),
+    return (_session(VOICE_RULES + DASHBOARD_VOICE + _pace(speed), BACK_RULES + DASHBOARD_BACK, DASHBOARD_TOOLS, user_key),
             "Hola, soy Livi. ¿Qué querés revisar en la operación?")
 
 
