@@ -38,8 +38,8 @@ def _as(monkeypatch, roles, username="x@y.com"):
 
 
 @pytest.mark.parametrize("method,path", [
-    ("post", "/chat"), ("post", "/chat/stream"), ("get", "/chat/verified?query=hola"), ("post", "/chat/voice-query"),
-    ("post", "/chat/actions/confirm"), ("get", "/chat/voice-token"), ("get", "/memory"), ("get", "/compiler/livre"),
+    ("post", "/chat"), ("post", "/chat/stream"), ("get", "/chat/list"), ("post", "/chat/voice-query"),
+    ("get", "/mobility/central/threads"), ("get", "/chat/voice-token"), ("get", "/memory"), ("get", "/compiler/livre"),
     ("get", "/mobility/trips/1"), ("post", "/voice-telnyx/call"),
 ])
 @pytest.mark.parametrize("roles", [["passenger"], ["driver"]])

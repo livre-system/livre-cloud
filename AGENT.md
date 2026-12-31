@@ -1,6 +1,6 @@
 # AGENT.md — Livre Cloud
 
-Contexto vivo para trabajar en Livre Cloud con Hermes. Este archivo describe el estado operativo actual; puede contener referencias históricas en la sección correspondiente, pero no reemplaza la verificación del código cuando una tarea dependa de un contrato puntual.
+Contexto vivo para trabajar en Livre Cloud. Este archivo describe el estado operativo actual; puede contener referencias históricas en la sección correspondiente, pero no reemplaza la verificación del código cuando una tarea dependa de un contrato puntual.
 
 ## Regla de inicio
 
@@ -703,6 +703,8 @@ Pendientes explícitos:
 - Si aparece un problema en Meta/Facebook, no modificar configuración ni pedir credenciales por iniciativa propia. Primero identificar si corresponde a Meta Business, WhatsApp, Facebook Login o tracking y documentar la pantalla exacta; ElevenLabs y WhatsApp mantienen contratos separados.
 - Orden de trabajo al retomar: observar producción y logs read-only → reproducir sin datos artificiales → comparar contrato real con código → cambiar sólo el repositorio afectado → tests/checks → commit/push → verificar Railway y asset HTTPS → actualizar este archivo sólo si cambia un contrato, estado o pendiente importante.
 
+> Lo que sigue sobre la bandeja Base / Handie es histórico: desde el 2026-12-31 vale "Mensajes entre choferes y central", al final.
+
 ## Actualización CRM y Handie (2026-11-01)
 
 - `livre-cloud` expone `GET /crm/passenger-messages` para que el CRM consulte conversaciones de pasajeros agrupadas por viaje. Requiere autenticación CRM y es sólo lectura: no existe un POST de respuesta de pasajeros.
@@ -836,7 +838,7 @@ Cuando el dueño pregunte "¿cuándo hicimos un backup?", la respuesta está ac�
 - `/chat/*`, `/memory/*`, `/compiler/*`, `/context/*` y `GET /mobility/trips/{id}` exigen rol de operador (`app/core/staff.py`): una cuenta de pasajero o de chofer recibe 403.
 - `POST /auth/register` responde 410: las cuentas del panel las crea Livre.
 - `POST /voice-telnyx/call` exige operador y el audio de Telnyx sólo se abre con un pase corto que genera el servidor.
-- Las rutas viejas de Twilio (`/voice`, `/voice-eleven`, `/voice-gemini`) no se publican salvo `LIVRE_TWILIO_VOICE=1`.
+- Las rutas viejas de Twilio (`/voice`, `/voice-eleven`, `/voice-gemini`) se borraron el 2026-12-31.
 
 ## Chat del panel en dos archivos (2026-12-30)
 - `app/chat/router.py`: rutas, herramientas y armado de la respuesta. `app/chat/operational.py`: respuestas y contexto con datos verificados. Se movió el código sin cambiarlo.
@@ -854,3 +856,15 @@ Cuando el dueño pregunte "¿cuándo hicimos un backup?", la respuesta está ac�
 - Con un chofer de prueba conectado (`app/demo/presence.py`: la app consulta sus viajes), los autos simulados esperan 5 minutos antes de tomar un viaje. Si toca «No aceptar» o no hay nadie, lo toman a los 12 segundos. No depende del GPS.
 - Al abrir la app, el chofer de prueba queda Disponible.
 - `livre-conductor/js/demo-gps.js`: sin ubicación en Bahía Blanca, un auto de prueba recorre la ruta real. Sólo corre en las direcciones `livre-demo-*`.
+
+## Mensajes entre choferes y central (2026-12-31)
+- Una conversación por chofer, con o sin viaje, en `livre_central_messages` (`app/mobility/central_chat.py`). El chat con el pasajero sigue aparte, en `livre_trip_messages`.
+- Chofer: `GET/POST /mobility/driver/central/messages`, `POST /mobility/driver/central/read`. Panel: `/mobility/central/inbox` (consulta liviana cada 4 s), `/threads`, `/threads/{chofer}/messages` y `/read`.
+- `via_livi` marca lo que se escribió por voz; `urgent` solo lo usa el chofer. `client_message_id` evita duplicados al reintentar.
+- Reemplaza la bandeja Base / Handie, que se borró. Lo que queda con nombre `handie` es la sesión de voz de Livi con el chofer.
+
+## Livi: qué puede hacer y dónde se define (2026-12-31)
+- Chofer por voz (`DRIVER_TOOLS` en `app/voice/openai_live.py`; se ejecutan en `livre-conductor/js/central-chat.js` y `js/app.js`): ver, aceptar, avisar que llegó, empezar y finalizar el viaje; mensaje al pasajero; avisar a la central y leer sus respuestas; cambiar su estado; ganancias; devolver el viaje.
+- Panel, por texto o voz (la voz delega todo en `ask_livi`, que entra al mismo chat): reglas en `PANEL_RULES`, herramientas en `app/chat/router.py`, `livi_admin_actions.py` y `livi_drivers.py`. Lo que cambia algo pasa por `PROPOSALS` y espera "confirmar"; la disponibilidad se aplica en el momento.
+- Una herramienta nueva del chofer se agrega en el servidor y en la app a la vez.
+- Se borraron: el chat duplicado de `app/context/router.py`, la voz vieja (`/chat/voice`, `/chat/synthesize`, Fish, Twilio, Gemini Live), la segunda forma de crear viajes (`/chat/actions/*`) y los proveedores de IA sin terminar.

@@ -15,11 +15,6 @@ class ChatRequest(BaseModel):
     mode: str | None = "conspiranoico"
 
 
-class SynthesizeRequest(BaseModel):
-    text: str
-    voice_id: str | None = None
-
-
 class ChatCreateResponse(BaseModel):
     chat_id: str
     title: str

@@ -28,7 +28,7 @@ from app.core.rate_limit import client_key, gps_limiter, trip_action_limiter
 from app.core.operational_events import record_trip_event
 from app.integrations.google_maps import GeocodingError, geocode_address, route_distance_km, route_geometry
 from app.integrations.historical_quote import FARE_SOURCE_COMMERCIAL, commercial_fare, historical_options
-from app.memory.structured_ingestion import schedule_audio_transcription, schedule_conversation_message
+from app.memory.structured_ingestion import schedule_conversation_message
 from app.mobility.address import short_address
 from app.mobility.coordinates import resolve_trip_coordinates
 from app.maintenance.demo_accounts import DEMO_PHONE_DIGITS, is_demo_driver
@@ -40,7 +40,6 @@ from app.mobility.schemas import (
     DriverShiftClosureCreate,
     DriverOperationalStatusResponse,
     DriverOperationalStatusUpdate,
-    HandieMessageCreate,
     HandieIncidentRequest,
     HandieOpenRequest,
     HandieReassignRequest,
@@ -1913,53 +1912,6 @@ def handie_reassign_trip(
     return {"reassigned": True, "trip_id": released["id"], "status": released["status"], "reason": payload.reason.strip()}
 
 
-@router.post("/driver/handie/{session_id}/messages", status_code=201)
-def send_handie_message(
-    session_id: str,
-    payload: HandieMessageCreate,
-    cur=Depends(get_cursor_dep),
-    user: dict = Depends(require_driver),
-):
-    cur.execute(
-        """SELECT id, trip_id FROM livre_handie_sessions
-           WHERE id = %s AND driver_user_id = %s AND status = 'open'""",
-        (session_id, user["id"]),
-    )
-    session = cur.fetchone()
-    if not session:
-        raise HTTPException(status_code=404, detail="Handie cerrado o inexistente")
-    if not payload.body.strip() and not payload.audio_data:
-        raise HTTPException(status_code=422, detail="El mensaje no puede estar vacío")
-    if payload.audio_data and not re.fullmatch(r"data:audio/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+", payload.audio_data, re.IGNORECASE):
-        raise HTTPException(status_code=422, detail="Audio inválido")
-    cur.execute(
-        """INSERT INTO livre_trip_messages
-           (trip_id, channel, sender_role, sender_id, body, media_data, media_type, handie_session_id, client_message_id)
-           VALUES (%s, 'base', 'driver', %s, %s, %s, %s, %s, %s)
-           ON CONFLICT DO NOTHING
-           RETURNING id, trip_id, channel, sender_role, body, created_at""",
-        (session["trip_id"], user["id"], payload.body.strip() or "Audio del handie", payload.audio_data, payload.audio_type, session_id, payload.client_message_id),
-    )
-    message = cur.fetchone()
-    inserted = message is not None
-    if message is None and payload.client_message_id:
-        cur.execute(
-            """SELECT id, trip_id, channel, sender_role, body, created_at
-               FROM livre_trip_messages
-               WHERE handie_session_id = %s AND client_message_id = %s""",
-            (session_id, payload.client_message_id),
-        )
-        message = cur.fetchone()
-    if message is None:
-        raise HTTPException(status_code=409, detail="No se pudo registrar el mensaje")
-    if inserted:
-        if payload.audio_data:
-            schedule_audio_transcription(message["id"], message["trip_id"], message["channel"], message["sender_role"], message["body"], payload.audio_data, message["created_at"])
-        else:
-            schedule_conversation_message(message["id"], message["trip_id"], message["channel"], message["sender_role"], message["body"], message["created_at"])
-    return {"sent": True, "duplicate": not inserted, "session_id": session_id, "message_id": message["id"]}
-
-
 @router.post("/driver/handie/{session_id}/close")
 def close_handie(
     session_id: str,
@@ -1976,82 +1928,6 @@ def close_handie(
     if not row:
         raise HTTPException(status_code=404, detail="Handie cerrado o inexistente")
     return row
-
-
-@router.get("/driver/handie/{session_id}/messages")
-def driver_handie_messages(
-    session_id: str,
-    cur=Depends(get_cursor_dep),
-    user: dict = Depends(require_driver),
-):
-    cur.execute(
-        """SELECT s.id FROM livre_handie_sessions s
-           WHERE s.id = %s AND s.driver_user_id = %s""",
-        (session_id, user["id"]),
-    )
-    if not cur.fetchone():
-        raise HTTPException(status_code=404, detail="Handie inexistente")
-    cur.execute(
-        """SELECT m.id, m.trip_id, m.sender_role, m.sender_id, m.body, m.media_data, m.media_type, m.created_at
-           FROM livre_trip_messages m
-           JOIN livre_handie_sessions s ON s.id = m.handie_session_id OR (s.trip_id IS NOT NULL AND s.trip_id = m.trip_id)
-           WHERE s.id = %s AND m.channel = 'base'
-           ORDER BY m.created_at ASC LIMIT 100""",
-        (session_id,),
-    )
-    return cur.fetchall()
-
-
-@router.get("/base/messages")
-def base_messages(cur=Depends(get_cursor_dep), user: dict = Depends(_require_crm_operator)):
-    """Bandeja del CRM para el canal base; no mezcla el chat del pasajero."""
-    cur.execute(
-        """SELECT m.id, m.trip_id, m.sender_role, m.sender_id, m.body, m.media_data, m.media_type, m.created_at,
-                  t.origen, t.destino, s.id AS session_id, s.status AS session_status,
-                  s.driver_user_id, COALESCE(NULLIF(u.name, ''), NULLIF(dp.phone_number, ''), s.driver_user_id) AS driver_name
-           FROM livre_trip_messages m
-           LEFT JOIN livi_trips t ON t.id = m.trip_id
-           LEFT JOIN livre_handie_sessions s ON s.id = m.handie_session_id
-           LEFT JOIN livre_users u ON u.id = s.driver_user_id
-           LEFT JOIN livre_crm_driver_profiles dp ON dp.driver_user_id = s.driver_user_id
-           WHERE m.channel = 'base'
-           ORDER BY m.created_at DESC LIMIT 100"""
-    )
-    return _with_driver_first_name(cur.fetchall())
-
-
-@router.post("/base/messages", status_code=201)
-def base_send_message(
-    payload: TripMessageCreate,
-    cur=Depends(get_cursor_dep),
-    user: dict = Depends(_require_crm_operator),
-):
-    """Envio desde CRM al handie abierto del conductor."""
-    if payload.session_id:
-        cur.execute(
-            """SELECT id, trip_id FROM livre_handie_sessions
-               WHERE id::text = %s AND status = 'open' LIMIT 1""",
-            (payload.session_id,),
-        )
-    else:
-        cur.execute(
-            """SELECT id, trip_id FROM livre_handie_sessions
-               WHERE status = 'open' ORDER BY created_at DESC LIMIT 1"""
-        )
-    session = cur.fetchone()
-    if not session:
-        raise HTTPException(status_code=409, detail="No hay un handie abierto")
-    if not payload.body.strip():
-        raise HTTPException(status_code=422, detail="El mensaje no puede estar vacío")
-    cur.execute(
-        """INSERT INTO livre_trip_messages
-           (trip_id, channel, sender_role, sender_id, body, handie_session_id, client_message_id)
-           VALUES (%s, 'base', 'base', %s, %s, %s, %s)
-           ON CONFLICT DO NOTHING
-           RETURNING id, trip_id, channel, sender_role, sender_id, body, created_at""",
-        (session["trip_id"], user["id"], payload.body.strip(), session["id"], payload.client_message_id),
-    )
-    return cur.fetchone()
 
 
 @router.post("/driver/trips/{trip_id}/reject", response_model=DriverTrip)

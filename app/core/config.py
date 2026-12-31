@@ -23,10 +23,6 @@ FIREBASE_PROJECT_ID = os.getenv("FIREBASE_PROJECT_ID", "livre-pasajeros-668b4")
 # En Railway: agregá un plugin de Postgres y copiá la variable DATABASE_URL que te genera.
 DATABASE_URL = os.getenv("DATABASE_URL")
 
-# Twilio
-TWILIO_ACCOUNT_SID = os.getenv("TWILIO_ACCOUNT_SID")
-TWILIO_AUTH_TOKEN = os.getenv("TWILIO_AUTH_TOKEN")
-TWILIO_PHONE_NUMBER = os.getenv("TWILIO_PHONE_NUMBER")
 BASE_URL = os.getenv("BASE_URL")
 
 # Outbox: opcional hasta configurar un consumidor autorizado.
