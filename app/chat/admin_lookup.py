@@ -662,6 +662,9 @@ def operations_summary() -> str:
     try:
         with get_cursor() as cur:
             cur.execute("""SELECT
+                COUNT(*) FILTER (WHERE created_at >= date_trunc('day', now() AT TIME ZONE 'America/Argentina/Buenos_Aires') AT TIME ZONE 'America/Argentina/Buenos_Aires') AS thoy,
+                COUNT(*) FILTER (WHERE created_at >= date_trunc('day', now() AT TIME ZONE 'America/Argentina/Buenos_Aires') AT TIME ZONE 'America/Argentina/Buenos_Aires' AND status = 'completed') AS choy,
+                COALESCE(SUM(COALESCE(original_fare, fare)) FILTER (WHERE created_at >= date_trunc('day', now() AT TIME ZONE 'America/Argentina/Buenos_Aires') AT TIME ZONE 'America/Argentina/Buenos_Aires' AND status = 'completed'), 0) AS fhoy,
                 COUNT(*) FILTER (WHERE created_at >= now() - interval '24 hours') AS t24,
                 COUNT(*) FILTER (WHERE created_at >= now() - interval '24 hours' AND status = 'completed') AS c24,
                 COUNT(*) FILTER (WHERE created_at >= now() - interval '24 hours' AND status = 'cancelled') AS x24,
@@ -687,6 +690,7 @@ def operations_summary() -> str:
             ch = cur.fetchone()
         return (f"Canales últimas 24 h: WhatsApp {ch['wa24']}, CRM/web {ch['crm24']}, viajes de la calle {ch['st24']}. "
                 f"Últimas 24 h: {t['t24']} viajes ({t['c24']} finalizados, {t['x24']} cancelados). "
+                f"Hoy desde las 00:00: {t['thoy']} viajes, {t['choy']} finalizados, facturado ARS {t['fhoy']}. "
                 f"Últimos 15 días: {t['t15']} viajes, {t['c15']} finalizados, facturado ARS {t['f15']}. "
                 f"Ahora: {t['open_unassigned']} para asignar, {t['running']} en curso, {t['scheduled']} programados, {t['conflict']} en conflicto. "
                 f"Choferes: {d['active']} activos, {d['available']} disponibles, {d['on_map']} visibles en el mapa.")
