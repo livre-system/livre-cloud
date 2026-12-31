@@ -842,3 +842,10 @@ Cuando el dueño pregunte "¿cuándo hicimos un backup?", la respuesta está ac�
 - `app/chat/router.py`: rutas, herramientas y armado de la respuesta. `app/chat/operational.py`: respuestas y contexto con datos verificados. Se movió el código sin cambiarlo.
 - Las herramientas de WhatsApp y el webhook de inicio mandan `x-livre-tool-secret` (agregado el 2026-12-30 con permiso del dueño). El servidor la exige con `LIVRE_TOOL_AUTH=1`; `[TOOL AUTH] clave_ok=` muestra si llega bien. Para volver atrás: `LIVRE_TOOL_AUTH=0`.
 - Direcciones en la demo: no tiene clave de Google, así que las pide a la suite real (`LIVRE_DEMO_MAIN_URL`), sólo por `/mobility/geocode*`.
+
+## Voz de Livi en las apps con OpenAI (2026-12-31)
+- Panel, conductor y pasajeros hablan por OpenAI en vivo (`app/voice/openai_live.py`, voz `calandria`) en la suite real y en la demo. Se prende con `LIVI_VOICE_PROVIDER=openai`; para volver a ElevenLabs: `LIVI_VOICE_PROVIDER=elevenlabs`.
+- Si OpenAI no abre la sesión, la app usa sola ElevenLabs. WhatsApp y las llamadas telefónicas siguen en ElevenLabs: no dar de baja esa cuenta.
+- `livi-live.js` es el mismo archivo en las tres apps: cambiarlo igual en las tres y subir la versión.
+- OpenAI cobra por minuto conectado, también en silencio: la app corta sola (pasajeros 2 min, panel 3, conductor 5). No usar `wake_policy`: en pausa no lee los avisos.
+- `acknowledgement_delay_ms` admite 800 como máximo.
