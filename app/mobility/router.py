@@ -2302,11 +2302,12 @@ def driver_active_locations(
                a.operational_status,
                trip.status AS trip_status,
                COALESCE(car.model, trip.tracking_vehicle_model) AS vehicle_model,
-               COALESCE(car.plate, trip.tracking_plate) AS vehicle_plate
+               COALESCE(car.plate, trip.tracking_plate) AS vehicle_plate,
+               COALESCE(car.color, trip.tracking_vehicle_color) AS vehicle_color
         FROM livre_driver_accounts a
         JOIN livre_users u ON u.id = a.user_id
         LEFT JOIN LATERAL (
-            SELECT t.status, t.tracking_vehicle_model, t.tracking_plate
+            SELECT t.status, t.tracking_vehicle_model, t.tracking_plate, t.tracking_vehicle_color
               FROM livi_trips t
              WHERE t.assigned_driver_user_id = a.user_id
                AND t.status IN ('assigned', 'arriving', 'in_progress')
@@ -2314,7 +2315,7 @@ def driver_active_locations(
              ORDER BY t.updated_at DESC NULLS LAST, t.id DESC LIMIT 1
         ) trip ON TRUE
         LEFT JOIN LATERAL (
-            SELECT vehicle.model, COALESCE(vehicle.plate, dv.vehicle_label) AS plate
+            SELECT vehicle.model, vehicle.color, COALESCE(vehicle.plate, dv.vehicle_label) AS plate
               FROM livre_driver_vehicles dv
               LEFT JOIN livre_crm_vehicles vehicle ON vehicle.source_magiis_id = dv.vehicle_magiis_id
              WHERE dv.driver_user_id = a.user_id
@@ -2344,7 +2345,7 @@ def driver_active_locations(
             "tripStatus": row["trip_status"],
             "sessionActive": True,
             "lastSee": row["location_updated_at"].isoformat() if row["location_updated_at"] else None,
-            "vehicle": {"model": row["vehicle_model"], "plate": row["vehicle_plate"]},
+            "vehicle": {"model": row["vehicle_model"], "plate": row["vehicle_plate"], "color": row["vehicle_color"]},
         }
         for row in cur.fetchall()
     ]
