@@ -1138,6 +1138,8 @@ def driver_shift_closure_pdf(
 def get_driver_operational_status(
     cur=Depends(get_cursor_dep), user: dict = Depends(require_driver)
 ):
+    if demo_enabled():
+        demo_presence.seen(cur, user["id"])
     cur.execute(
         """SELECT operational_status
            FROM livre_driver_accounts
@@ -1172,7 +1174,7 @@ def update_driver_operational_status(
 def driver_trips(cur=Depends(get_cursor_dep), user: dict = Depends(require_driver)):
     """Lists open trips available to this conductor and trips already assigned to them."""
     if demo_enabled():
-        demo_presence.seen(user["id"])
+        demo_presence.seen(cur, user["id"])
     # Un viaje que agotó la ventana de búsqueda pasa a Perdidas sólo cuando
     # tampoco existe ningún conductor disponible en toda la flota.
     scheduled_lead_minutes = max(30, int(os.getenv("SCHEDULED_TRIP_LEAD_MINUTES", "40")))
