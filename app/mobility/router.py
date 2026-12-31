@@ -56,6 +56,7 @@ from app.mobility.schemas import (
 )
 from app.mobility.status import can_transition, is_terminal
 from app.mobility import street_trips
+from app.voice import openai_live
 from app.voice.elevenlabs_trip import _save_trip, send_driver_message_to_passenger, send_tracking_message, store_route_distance
 
 
@@ -1741,6 +1742,28 @@ async def handie_voice_token(
             "in_progress_incident_flow": "Para auto roto u otro impedimento, preguntar motivo; usar la última ubicación GPS; confirmar envío de reemplazo; luego llamar a handle_in_progress_incident.",
         },
     }
+
+
+@router.post("/driver/handie/{session_id}/voice-live")
+def handie_voice_live(session_id: str, payload: openai_live.LiveOffer, cur=Depends(get_cursor_dep),
+                      user: dict = Depends(require_driver)):
+    """Voz con OpenAI para el chofer. Si está apagada o falla, la app usa voice-token."""
+    openai_live.ensure_enabled()
+    cur.execute("SELECT id, trip_id FROM livre_handie_sessions WHERE id=%s AND driver_user_id=%s AND status='open'", (session_id, user["id"]))
+    row = cur.fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Handie cerrado o inexistente")
+    if row["trip_id"] is None:
+        cur.execute(
+            """UPDATE livre_handie_sessions SET trip_id = t.id
+               FROM (SELECT id FROM livi_trips WHERE assigned_driver_user_id = %s
+                       AND status IN ('assigned', 'arriving', 'in_progress')
+                      ORDER BY updated_at DESC NULLS LAST, created_at DESC LIMIT 1) t
+               WHERE livre_handie_sessions.id = %s""",
+            (user["id"], session_id),
+        )
+    session, greeting = openai_live.driver_session(_driver_first_name(cur, user), str(user["id"]), payload.speed)
+    return openai_live.open_session("conductor", session, greeting, payload.sdp)
 
 
 @router.get("/driver/handie/{session_id}/notifications")

@@ -18,6 +18,7 @@ from app import demo
 from app.voice.agent_models import VOICE_LLM
 from app.core.names import first_name
 from app.core.jwt import optional_auth
+from app.voice import openai_live
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/passenger/voice", tags=["passenger-voice"])
@@ -219,6 +220,19 @@ def passenger_voice_session(request: Request, name: str | None = None, user: dic
             "viaje_actual": "sin viaje abierto",
         },
     }
+
+
+@router.post("/live")
+def passenger_voice_live(payload: openai_live.LiveOffer, request: Request, name: str | None = None,
+                         user: dict | None = Depends(optional_auth)):
+    """Voz con OpenAI. Si está apagada o falla, la app usa /session."""
+    openai_live.ensure_enabled()
+    ip = _client_ip(request)
+    if not user:
+        _check_anon_limit(ip)
+    first = first_name((user or {}).get("name")) or first_name((name or "")[:40]) or "Pasajero"
+    session, greeting = openai_live.passenger_session(first, str((user or {}).get("id") or ip), payload.viaje_actual, payload.saludo)
+    return openai_live.open_session("pasajeros", session, greeting, payload.sdp)
 
 
 @router.post("/agent")

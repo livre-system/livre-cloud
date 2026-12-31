@@ -8,6 +8,7 @@ from typing import Literal
 from fastapi.responses import StreamingResponse, Response
 from app import demo
 from app.core.jwt import require_auth
+from app.voice import openai_live
 from app.voice.factory import get_voice_provider
 from app.llm.factory import get_llm_provider
 from app.context.provider import get_livre_sources
@@ -68,6 +69,14 @@ async def dashboard_voice_token(user: dict = Depends(require_auth)):
     import asyncio as _asyncio
     token = await _asyncio.to_thread(conversation_token, agent_id)
     return {"signed_url": payload["signed_url"], "conversation_token": token}
+
+
+@router.post("/voice-live")
+def dashboard_voice_live(payload: openai_live.LiveOffer, user: dict = Depends(require_auth)):
+    """Voz con OpenAI para el panel. Si está apagada o falla, el panel usa /voice-token."""
+    openai_live.ensure_enabled()
+    session, greeting = openai_live.dashboard_session(str(user["id"]), payload.speed)
+    return openai_live.open_session("panel", session, greeting, payload.sdp)
 
 
 class LiviActionPreview(BaseModel):
