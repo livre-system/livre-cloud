@@ -17,7 +17,7 @@ DOMAIN = "@demo.livre.app"
 SIMULATED = 9      # choferes que maneja el simulador
 TESTERS = 3        # choferes para entrar con la app
 # Para volver a dejar la demo sin viajes, poner acá la fecha y hora de ese momento.
-RESET_AT = "2026-12-31T02:10:09+00:00"
+RESET_AT = "2026-12-31T13:20:00+00:00"
 PER_KM, FIXED, AHORRO = Decimal("1610"), Decimal("2153.10"), Decimal("0.75")
 
 
