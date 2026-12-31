@@ -170,10 +170,10 @@ class Simulator:
 
     @staticmethod
     def _approve_payments(cur) -> None:
-        """En la demo no se cobra: el pago de Livre Ahorro se aprueba solo a los pocos segundos."""
+        """Los pedidos de la app esperan el «Ya pagué»; los que carga la central se aprueban solos a los pocos segundos."""
         cur.execute("""UPDATE livi_trips SET status = 'searching', payment_status = 'paid', payment_method = 'mercadopago',
                               payment_provider = 'demo', paid_at = NOW(), updated_at = NOW()
-                        WHERE status = 'pending' AND service_type_id = '2' AND assigned_driver_user_id IS NULL
+                        WHERE status = 'pending' AND service_type_id = '2' AND assigned_driver_user_id IS NULL AND COALESCE(source, '') <> 'web'
                           AND created_at < NOW() - INTERVAL '20 seconds'""")
 
 

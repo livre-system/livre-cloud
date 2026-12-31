@@ -189,8 +189,8 @@ def create_mercadopago_link(payload: dict, request: Request = None):
             (reference, pay_token, payment_id),
         )
     if demo.enabled():
-        from app.demo.payments import demo_approve
-        return {**demo_approve(payment_id, reference), "payment_id": payment_id, "amount": float(amount), "currency": "ARS", "service_type_id": 2}
+        from app.demo.payments import demo_link
+        return {**demo_link(reference), "payment_id": payment_id, "amount": float(amount), "currency": "ARS", "service_type_id": 2}
 
     preference = {
         "items": [{"title": "Livre Ahorro", "quantity": 1, "currency_id": "ARS", "unit_price": float(amount)}],
@@ -454,8 +454,8 @@ def passenger_wallet_pay(payload: dict, user: dict = Depends(require_auth)):
         return {**result, "paid_with_wallet": float(applied), "charged_mercadopago": 0.0}
 
     if demo.enabled():
-        from app.demo.payments import demo_approve
-        return {**demo_approve(payment_id, reference), "wallet_applied": float(applied), "amount_to_pay": float(remainder), "wallet_balance_before": float(balance),
+        from app.demo.payments import demo_link
+        return {**demo_link(reference), "wallet_applied": float(applied), "amount_to_pay": float(remainder), "wallet_balance_before": float(balance),
                 "paid_with_wallet": float(applied), "charged_mercadopago": float(remainder), "price": float(price)}
     # Lo que falta se cobra con Mercado Pago. El link vence en 30 minutos.
     expires_at = (datetime.now(timezone.utc) + timedelta(minutes=30)).isoformat()
