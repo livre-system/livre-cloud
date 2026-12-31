@@ -846,6 +846,26 @@ def _get_whatsapp_quote(quote_id: str | None, conversation_id: str, whatsapp_use
         return cur.fetchone()
 
 
+def _trip_coordinates(given: dict | None, origen: str, destino: str) -> dict:
+    """Coordenadas del viaje. Los pedidos por WhatsApp llegan sólo con direcciones: ahí se buscan en el mapa."""
+    given = given or {}
+    found = {}
+    for key, other in (("origen_latitude", "origin_latitude"), ("origen_longitude", "origin_longitude"),
+                       ("destino_latitude", "destination_latitude"), ("destino_longitude", "destination_longitude")):
+        value = given.get(key) if given.get(key) is not None else given.get(other)
+        try:
+            found[key] = float(value)
+        except (TypeError, ValueError):
+            break
+    else:
+        return found
+    try:
+        return resolve_trip_coordinates(origen, destino)
+    except Exception as exc:  # noqa: BLE001 - sin mapa el viaje se registra igual
+        log.warning("[TRIP COORDS] no se pudieron ubicar las direcciones: %s", str(exc)[:200])
+        return {}
+
+
 def _save_trip(
     conversation_id: str,
     origen: str,
@@ -889,7 +909,7 @@ def _save_trip(
         discount_amount = financials["discount_amount"]
         final_fare = financials["final_fare"]
         fare_source = FARE_SOURCE_COMMERCIAL
-    coordinates = coordinates or resolve_trip_coordinates(origen, destino)
+    coordinates = _trip_coordinates(coordinates, origen, destino)
     tracking_token = secrets.token_urlsafe(32)
     with get_cursor() as cur:
         # Cada chat identifica a un solo viaje: el anterior, ya cerrado, deja libre el lugar.
