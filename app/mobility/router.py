@@ -9,6 +9,7 @@ import re
 import secrets
 import uuid
 from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 from decimal import Decimal, ROUND_HALF_UP
 from urllib.parse import quote
 
@@ -485,12 +486,14 @@ def request_trip(payload: TripRequest, request: Request, cur=Depends(get_cursor_
     store_route_distance(trip_id, origin, destination, passenger_account_id)
     passenger_url = os.getenv("PASSENGER_APP_URL", "https://livre-pasajeros-production.up.railway.app")
     tracking_url = f"{passenger_url.rstrip('/')}?token={quote(tracking_token)}"
+    is_scheduled = bool(payload.scheduled_at and payload.scheduled_at > datetime.now(payload.scheduled_at.tzinfo))
     return TripRequestResponse(
         trip_id=trip_id,
         tracking_token=tracking_token,
         tracking_url=tracking_url,
-        status="scheduled" if payload.scheduled_at and payload.scheduled_at > datetime.now(payload.scheduled_at.tzinfo) else "searching",
-        message="Pedido recibido y enviado a los conductores Livre disponibles.",
+        status="scheduled" if is_scheduled else "searching",
+        message="Viaje programado. Le buscamos conductor cuando se acerque la hora." if is_scheduled
+        else "Pedido recibido y enviado a los conductores Livre disponibles.",
         fare=float(financials["final_fare"]),
     )
 
@@ -929,22 +932,26 @@ def _driver_trip(trip) -> DriverTrip:
     )
 
 
+_LOCAL_TZ = ZoneInfo("America/Argentina/Buenos_Aires")
+
+
 def _history_bounds(date_from: date, date_to: date) -> tuple[datetime, datetime]:
     if date_to < date_from:
         raise HTTPException(status_code=422, detail="date_to no puede ser anterior a date_from")
     if (date_to - date_from).days > 366:
         raise HTTPException(status_code=422, detail="El período máximo es de 366 días")
     return (
-        datetime.combine(date_from, datetime.min.time()),
-        datetime.combine(date_to + timedelta(days=1), datetime.min.time()),
+        # El día es el de Argentina: sin la zona, lo de después de las 21 caía en el día siguiente.
+        datetime.combine(date_from, datetime.min.time(), tzinfo=_LOCAL_TZ),
+        datetime.combine(date_to + timedelta(days=1), datetime.min.time(), tzinfo=_LOCAL_TZ),
     )
 
 
 # Cuántos viajes de la calle entran en cada cierre: mismo período que cuenta _history_response.
 CLOSURE_STREET_TRIPS_SQL = """(SELECT count(*) FROM livi_trips t WHERE t.assigned_driver_user_id::text = livre_driver_shift_closures.driver_user_id::text
                       AND t.source = 'street' AND t.status = 'completed'
-                      AND COALESCE(t.updated_at, t.created_at) >= livre_driver_shift_closures.closure_date
-                      AND COALESCE(t.updated_at, t.created_at) < livre_driver_shift_closures.closure_date + 1)::int AS street_trips"""
+                      AND COALESCE(t.updated_at, t.created_at) >= livre_driver_shift_closures.closure_date::timestamp AT TIME ZONE 'America/Argentina/Buenos_Aires'
+                      AND COALESCE(t.updated_at, t.created_at) < (livre_driver_shift_closures.closure_date + 1)::timestamp AT TIME ZONE 'America/Argentina/Buenos_Aires')::int AS street_trips"""
 
 
 def _history_response(cur, user_id: str, date_from: date, date_to: date) -> dict:

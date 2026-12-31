@@ -7,10 +7,12 @@ Si algo falla, devuelve cadena vacía y deja registro en logs: el chat no se cor
 import re
 import time
 import unicodedata
+from zoneinfo import ZoneInfo
 
 import httpx
 
 from app.core.database import get_cursor
+from app.core.names import display_name
 
 _STOPWORDS = {
     "que", "qué", "quien", "quién", "cual", "cuál", "como", "cómo", "donde", "dónde",
@@ -30,6 +32,14 @@ _ON_TRIP = """EXISTS (SELECT 1 FROM livi_trips busy WHERE busy.assigned_driver_u
 AVAILABLE_NOW = f"(a.operational_status = 'available' AND {_ONLINE} AND NOT {_ON_TRIP})"
 EFFECTIVE_STATUS = f"""(CASE WHEN {_ON_TRIP} THEN 'en viaje' WHEN a.operational_status = 'out_of_service' THEN 'fuera de servicio'
     WHEN NOT {_ONLINE} THEN 'sin conexión' WHEN a.operational_status = 'available' THEN 'disponible' ELSE 'no disponible' END)"""
+
+
+_LOCAL_TZ = ZoneInfo("America/Argentina/Buenos_Aires")
+
+
+def _hora(moment, missing: str = "") -> str:
+    """Fecha y hora de Argentina; la base guarda en UTC."""
+    return moment.astimezone(_LOCAL_TZ).strftime("%d/%m %H:%M") if moment else missing
 
 
 def _ai(expr: str) -> str:
@@ -418,7 +428,7 @@ def driver_location(query: str) -> str:
             if r["current_latitude"] is None:
                 pos = "sin ubicación reportada"
             else:
-                when = r["location_updated_at"].isoformat() if r.get("location_updated_at") else "hora desconocida"
+                when = _hora(r.get("location_updated_at"), "hora desconocida")
                 pos = f"lat {r['current_latitude']}, lon {r['current_longitude']} (última actualización {when})"
             state = "activo" if r.get("active") else "inactivo"
             if r["current_latitude"] is not None:
@@ -538,9 +548,9 @@ def trip_detail(trip_id: int) -> str:
             events = cur.fetchall()
         driver = t.get("assigned_driver_name") or t.get("tracking_driver_name") or "nadie todavía"
         lines = [
-            f"Viaje {t['id']}: estado {t['status']}; {t.get('origen') or '?'} → {t.get('destino') or '?'}.",
+            f"Viaje {t['id']}: estado {_STATE_LABEL.get(t['status'], t['status'])}; {t.get('origen') or '?'} → {t.get('destino') or '?'}.",
             f"Chofer asignado: {driver}" + (f", patente {t['tracking_plate']}" if t.get("tracking_plate") else "") + ".",
-            f"Última actualización: {t['updated_at'].isoformat() if t.get('updated_at') else 'sin dato'}.",
+            f"Última actualización: {_hora(t.get('updated_at'), 'sin dato')}.",
         ]
         if t.get("source") == "street":
             lines.insert(1, "Viaje de la calle: el chofer levantó al pasajero sin pedido previo"
@@ -549,7 +559,7 @@ def trip_detail(trip_id: int) -> str:
             lines.append("Historial reciente:")
             for e in events:
                 change = f" ({e['previous_status']} → {e['new_status']})" if e.get("new_status") else ""
-                lines.append(f"- {e['created_at'].isoformat() if e.get('created_at') else ''}: {e['event_type']}{change}, por {e['actor_role']} {e['actor'] or ''}".rstrip())
+                lines.append(f"- {_hora(e.get('created_at'))}: {e['event_type']}{change}, por {e['actor_role']} {e['actor'] or ''}".rstrip())
         else:
             lines.append("Sin eventos de auditoría registrados para este viaje.")
         return "\n".join(lines)
@@ -613,10 +623,10 @@ def list_trips(estado: str = "", desde: str = "", hasta: str = "", limite: int =
         where.append("t.status = ANY(%s)")
         params.append(list(statuses))
     if desde:
-        where.append("t.created_at >= %s::date")
+        where.append("t.created_at >= %s::date::timestamp AT TIME ZONE 'America/Argentina/Buenos_Aires'")
         params.append(desde)
     if hasta:
-        where.append("t.created_at < (%s::date + interval '1 day')")
+        where.append("t.created_at < (%s::date + interval '1 day') AT TIME ZONE 'America/Argentina/Buenos_Aires'")
         params.append(hasta)
     if not desde and not hasta:
         where.append("t.created_at >= now() - interval '15 days'")
@@ -625,7 +635,8 @@ def list_trips(estado: str = "", desde: str = "", hasta: str = "", limite: int =
             cur.execute(f"SELECT t.status, COUNT(*) AS n FROM livi_trips t WHERE {' AND '.join(where)} GROUP BY t.status", params)
             counts = cur.fetchall()
             cur.execute(
-                f"""SELECT t.id, t.status, t.origen, t.destino, t.created_at, t.scheduled_at, t.final_fare,
+                f"""SELECT t.id, t.status, t.origen, t.destino, t.created_at, t.scheduled_at,
+                           COALESCE(t.original_fare, t.fare) AS total,
                            t.service_type_name, t.source, t.route_distance_km, COALESCE(u.name, t.tracking_driver_name) AS driver
                       FROM livi_trips t LEFT JOIN livre_users u ON u.id = t.assigned_driver_user_id
                      WHERE {' AND '.join(where)} ORDER BY t.created_at DESC LIMIT %s""",
@@ -637,9 +648,9 @@ def list_trips(estado: str = "", desde: str = "", hasta: str = "", limite: int =
         summary = ", ".join(f"{_STATE_LABEL.get(c['status'], c['status'])}: {c['n']}" for c in counts) or "ninguno"
         lines = [f"Viajes ({period}{', estado ' + estado if statuses else ''}): {total}. Por estado: {summary}."]
         for r in rows:
-            when = r["created_at"].strftime("%d/%m %H:%M") if r.get("created_at") else ""
+            when = _hora(r.get("created_at"))
             lines.append(f"- #{r['id']} {when} {_STATE_LABEL.get(r['status'], r['status'])}: {r.get('origen') or '?'} → {r.get('destino') or '?'}"
-                         f"; {r.get('service_type_name') or ''} ARS {r.get('final_fare') or '-'}; chofer {r.get('driver') or 'sin asignar'}{_street_note(r)}")
+                         f"; {r.get('service_type_name') or ''} ARS {r.get('total') or '-'}; chofer {display_name(r.get('driver')) or 'sin asignar'}{_street_note(r)}")
         return "\n".join(lines)
     except Exception as exc:  # noqa: BLE001
         print(f">>> ADMIN LOOKUP list trips error: {exc}", flush=True)
@@ -655,7 +666,7 @@ def operations_summary() -> str:
                 COUNT(*) FILTER (WHERE created_at >= now() - interval '24 hours' AND status = 'cancelled') AS x24,
                 COUNT(*) FILTER (WHERE created_at >= now() - interval '15 days') AS t15,
                 COUNT(*) FILTER (WHERE created_at >= now() - interval '15 days' AND status = 'completed') AS c15,
-                COALESCE(SUM(final_fare) FILTER (WHERE created_at >= now() - interval '15 days' AND status = 'completed'), 0) AS f15,
+                COALESCE(SUM(COALESCE(original_fare, fare)) FILTER (WHERE created_at >= now() - interval '15 days' AND status = 'completed'), 0) AS f15,
                 COUNT(*) FILTER (WHERE status IN ('searching','pending')) AS open_unassigned,
                 COUNT(*) FILTER (WHERE status IN ('assigned','arriving','in_progress')) AS running,
                 COUNT(*) FILTER (WHERE status = 'scheduled') AS scheduled,
@@ -784,7 +795,7 @@ def diagnostico_empresa(dias: int = 15) -> str:
                       COUNT(*) FILTER (WHERE t.status = 'cancelled') AS cancelled,
                       COUNT(*) FILTER (WHERE t.status = 'lost') AS lost,
                       COUNT(*) FILTER (WHERE t.status IN ('searching','pending')) AS unassigned,
-                      COALESCE(SUM(t.final_fare) FILTER (WHERE t.status = 'completed'), 0) AS revenue,
+                      COALESCE(SUM(COALESCE(t.original_fare, t.fare)) FILTER (WHERE t.status = 'completed'), 0) AS revenue,
                       COUNT(*) FILTER (WHERE t.status = 'completed' AND {wa}) AS done_wa,
                       COUNT(*) FILTER (WHERE t.status = 'completed' AND {crm}) AS done_crm
                     FROM livi_trips t

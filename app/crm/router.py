@@ -517,7 +517,7 @@ def _trip_distribution(cur):
                 date_trunc('hour', CURRENT_TIMESTAMP), INTERVAL '1 hour'
             ) AS bucket
         )
-        SELECT to_char(hours.bucket, 'YYYY-MM-DD HH24:00') AS label,
+        SELECT to_char(hours.bucket AT TIME ZONE 'America/Argentina/Buenos_Aires', 'YYYY-MM-DD HH24:00') AS label,
                count(t.id)::int AS total
           FROM hours
           LEFT JOIN livi_trips t
@@ -538,7 +538,7 @@ def _trip_distribution(cur):
         SELECT to_char(days.bucket, 'YYYY-MM-DD') AS label,
                count(t.id)::int AS total
           FROM days
-          LEFT JOIN livi_trips t ON t.created_at::date = days.bucket
+          LEFT JOIN livi_trips t ON (t.created_at AT TIME ZONE 'America/Argentina/Buenos_Aires')::date = days.bucket
          GROUP BY days.bucket
          ORDER BY days.bucket
         """
@@ -1350,7 +1350,7 @@ _PREMIUM_TRIPS_SQL = """
            COALESCE(t.tracking_plate, dv.vehicle_label) AS vehicle,
            COALESCE(t.tracking_vehicle_model, v.model) AS vehicle_model,
            NULLIF(trim(concat(o.first_name, ' ', o.last_name)), '') AS owner,
-           t.updated_at::date AS completed_at,
+           (t.updated_at AT TIME ZONE 'America/Argentina/Buenos_Aires')::date AS completed_at,
            c.id AS commission_id,
            c.settled_at
       FROM livi_trips t

@@ -6,6 +6,7 @@ from decimal import Decimal
 from difflib import SequenceMatcher
 
 from fastapi import HTTPException, Request
+from app.core.names import display_name, passenger_label
 from app.chat.admin_lookup import EFFECTIVE_STATUS
 from app.core.database import get_cursor
 from app.mobility.router import quote_trip
@@ -385,13 +386,23 @@ def _pending_trips_reply() -> str:
     return "\n".join(lines)
 
 
+_STATUS_ES = {"pending": "esperando el pago", "searching": "buscando chofer", "scheduled": "programado", "assigned": "chofer asignado",
+              "arriving": "chofer afuera", "in_progress": "en viaje", "completed": "finalizado", "cancelled": "cancelado",
+              "lost": "perdido", "conflict": "en conflicto"}
+
+
+def _pesos(value) -> str:
+    return f"${round(value):,}".replace(",", ".") if value is not None else "—"
+
+
 def _last_company_trip_reply() -> str:
     """Respuesta fija desde la base: el viaje con fecha de creación más reciente."""
     from zoneinfo import ZoneInfo
     try:
         with get_cursor() as last_cur:
             last_cur.execute("""
-                SELECT id, status, passenger_name, origen, destino, final_fare, created_at, updated_at,
+                SELECT id, status, passenger_name, origen, destino, source,
+                       COALESCE(original_fare, fare) AS total, created_at, updated_at,
                        COALESCE(tracking_driver_name, '') AS driver_name
                 FROM livi_trips
                 WHERE created_at IS NOT NULL
@@ -407,9 +418,9 @@ def _last_company_trip_reply() -> str:
     when = trip["created_at"].astimezone(ZoneInfo("America/Argentina/Buenos_Aires")).strftime("%d/%m/%Y %H:%M")
     return (
         f"El último viaje creado fue el #{trip['id']} el {when} (hora Argentina). "
-        f"Estado: {trip['status'] or 'sin estado'}. {trip['origen'] or '?'} → {trip['destino'] or '?'}. "
-        f"Pasajero: {trip['passenger_name'] or '—'}. Chofer: {trip['driver_name'] or 'sin asignar'}. "
-        f"Tarifa: {trip['final_fare'] or '—'}."
+        f"Estado: {_STATUS_ES.get(trip['status'], trip['status'] or 'sin estado')}. {trip['origen'] or '?'} → {trip['destino'] or '?'}. "
+        f"Pasajero: {passenger_label(trip) or '—'}. Chofer: {display_name(trip['driver_name']) or 'sin asignar'}. "
+        f"Tarifa: {_pesos(trip['total'])}."
     )
 
 
