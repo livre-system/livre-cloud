@@ -141,7 +141,7 @@ def _session(voice: str, back: str, tools: list[dict], user_key: str, hands_free
         "audio": {"output": {"voice": os.getenv("LIVI_LIVE_VOICE", "calandria")}},
         "delegation": {
             "type": "responses",
-            "acknowledgement_delay_ms": 900,
+            "acknowledgement_delay_ms": 700,
             "responses": {
                 "model": os.getenv("LIVI_OPENAI_MODEL", "gpt-6-luna"),
                 "instructions": back,
@@ -206,7 +206,7 @@ def open_session(kind: str, session: dict, greeting: str, sdp: str) -> dict:
         raise HTTPException(status_code=502, detail="No pudimos conectar con Livi, probá de nuevo")
     answer = (data.get("transport") or {}).get("sdp")
     if not answer:
-        log.error("[VOZ OPENAI] %s rechazada HTTP %s: %s", kind, response.status_code, response.text[:300])
+        log.error("[VOZ OPENAI] %s rechazada HTTP %s: %s", kind, response.status_code, " ".join(response.text.split())[:300])
         raise HTTPException(status_code=502, detail="No pudimos conectar con Livi, probá de nuevo")
     log.info("[VOZ OPENAI] %s abierta sesion=%s", kind, (data.get("session") or {}).get("id"))
     return {"sdp": answer, "greeting": greeting}
