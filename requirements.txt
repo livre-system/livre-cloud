@@ -18,9 +18,6 @@ beautifulsoup4
 Pillow
 pytesseract
 boto3
-twilio
 openai
-pydub
 websockets
-google-genai>=2.18.1
 bcrypt

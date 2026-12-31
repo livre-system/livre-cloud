@@ -138,6 +138,7 @@ def remove_tests(cur) -> None:
     cur.execute("DELETE FROM livre_crm_commissions WHERE trip_id = ANY(%s)", (list(TEST_TRIPS),))
     cur.execute("DELETE FROM livi_payments WHERE trip_id = ANY(%s)", (list(TEST_TRIPS),))
     cur.execute("DELETE FROM livi_trips WHERE id = ANY(%s)", (list(TEST_TRIPS),))
+    cur.execute("DELETE FROM livre_central_messages WHERE body LIKE '[prueba]%'")
     cur.execute("DELETE FROM livre_crm_passengers WHERE first_name = 'Prueba' AND COALESCE(email, '') NOT LIKE %s", ("%" + DOMAIN,))
 
 

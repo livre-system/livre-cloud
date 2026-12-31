@@ -9,7 +9,6 @@ from fastapi.responses import StreamingResponse, Response
 from app import demo
 from app.core.jwt import require_auth
 from app.voice import openai_live
-from app.voice.factory import get_voice_provider
 from app.llm.factory import get_llm_provider
 from app.context.provider import get_livre_sources
 from app.compiler.base_compiler import compile_base_context
@@ -19,9 +18,8 @@ from app.memory.repository import search_memory_by_embedding
 from app.memory.structured_ingestion import search_structured_knowledge
 from app.core.database import get_cursor, get_cursor_dep
 from app.core.encryption import decrypt
-from app.chat.models import ChatRequest, Message, SynthesizeRequest
-from app.chat.actions import make_proposal, read_proposal, require_text, require_money
-from app.mobility.router import request_trip, quote_trip
+from app.chat.models import ChatRequest, Message
+from app.mobility.router import request_trip
 from app.mobility.schemas import TripRequest, TripQuoteRequest
 import app.chat.repository as repo
 from app.chat.operational import (
@@ -77,17 +75,6 @@ def dashboard_voice_live(payload: openai_live.LiveOffer, user: dict = Depends(re
     openai_live.ensure_enabled()
     session, greeting = openai_live.dashboard_session(str(user["id"]), payload.speed)
     return openai_live.open_session("panel", session, greeting, payload.sdp)
-
-
-class LiviActionPreview(BaseModel):
-    action_type: Literal["create_trip"]
-    payload: dict = Field(default_factory=dict)
-    chat_id: str | None = None
-
-
-class LiviActionConfirm(BaseModel):
-    proposal: str = Field(min_length=20)
-    chat_id: str | None = None
 
 
 def _get_all_memory(user_id: str, chat_id: str | None = None, max_chars: int = 12000) -> str:
@@ -168,6 +155,18 @@ _CONFIRM_RE = re.compile(r"^\s*(s[ií]\b|confirm\w*|dale\b|hacelo|crealo|créalo
 _CANCEL_RE = re.compile(r"^\s*(no\b|cancel\w*|olvidalo|olvídalo)", re.I)
 
 TRIP_TOOL_SPECS = [
+    {
+        "name": "asignar_viaje",
+        "description": "Prepara la asignación de un viaje que está buscando chofer a un chofer disponible. No lo asigna hasta que el operador responda 'confirmar'.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "viaje_id": {"type": "INTEGER", "description": "Número de viaje"},
+                "chofer": {"type": "STRING", "description": "Nombre y/o apellido del chofer"},
+            },
+            "required": ["viaje_id", "chofer"],
+        },
+    },
     {
         "name": "cambiar_disponibilidad_chofer",
         "description": "Cambia el estado operativo de un chofer: disponible, no disponible o fuera de servicio. Se aplica de inmediato cuando el operador lo pide.",
@@ -408,6 +407,12 @@ def _confirm_pending(query: str, user_id: str, chat_id: str | None) -> str | Non
     if pending.get("kind") == "whatsapp":
         from app.chat.livi_admin_actions import execute_whatsapp
         return execute_whatsapp(pending)
+    if pending.get("kind") == "driver_message":
+        from app.chat.livi_drivers import execute_driver_message
+        return execute_driver_message(pending, user_id)
+    if pending.get("kind") == "assign":
+        from app.chat.livi_drivers import execute_assign
+        return execute_assign(pending, user_id)
     payload = pending["payload"]
     try:
         with get_cursor() as cur:
@@ -425,12 +430,13 @@ def _run_tool_chain(system_prompt: str, chat_messages: list[dict], user_id: str 
     from app.chat.admin_lookup import TOOL_SPECS, execute_tool
     from app.llm import call_log
 
-    from app.chat.livi_admin_actions import EDIT_TOOL_SPECS, propose_edit, propose_whatsapp
-    specs = TOOL_SPECS + TRIP_TOOL_SPECS + EDIT_TOOL_SPECS
+    from app.chat.livi_admin_actions import EDIT_TOOL_SPECS, PROPOSALS
+    from app.chat.livi_drivers import DRIVER_TOOL_SPECS, driver_messages
+    specs = TOOL_SPECS + TRIP_TOOL_SPECS + EDIT_TOOL_SPECS + DRIVER_TOOL_SPECS
 
     def execute(name: str, args: dict) -> str:
-        if name in ("proponer_edicion", "proponer_whatsapp"):
-            reply, pending = (propose_edit if name == "proponer_edicion" else propose_whatsapp)(args)
+        if name in PROPOSALS:
+            reply, pending = PROPOSALS[name](args)
             if pending and chat_id:
                 _PENDING_TRIPS[chat_id] = {**pending, "user_id": str(user_id or ""), "expires": time.time() + 600}
             return reply
@@ -439,6 +445,8 @@ def _run_tool_chain(system_prompt: str, chat_messages: list[dict], user_id: str 
         if name == "cambiar_disponibilidad_chofer":
             from app.chat.admin_lookup import set_driver_availability
             return set_driver_availability(str(args.get("chofer", "")), str(args.get("estado", "")))
+        if name == "mensajes_choferes":
+            return driver_messages(str(args.get("chofer") or ""), bool(args.get("sin_leer")))
         return execute_tool(name, args)
     from app.llm.chain import configured, run_tools
 
@@ -455,6 +463,24 @@ def _run_tool_chain(system_prompt: str, chat_messages: list[dict], user_id: str 
             last_error = exc
             call_log.record(name, model, [], int((time.time() - started) * 1000), False, str(exc))
     raise RuntimeError(f"Ningún proveedor respondió: {last_error}")
+
+
+PANEL_RULES = """Sos Livi, la asistente del centro de control de Livre. Hablás con un operador autenticado, con acceso a toda la operación.
+
+Consultar: antes de responder un dato, buscalo con la herramienta que corresponda.
+- Choferes, vehículos, propietarios y clientes: buscar_chofer, buscar_vehiculo, buscar_propietario o listar. Dónde está un chofer: ubicacion_chofer, y decí la calle y el número si aparecen.
+- Viajes: viajes_activos para los que están en curso, gestion_viajes para buscar por estado o fecha, detalle_viaje para quién lo aceptó y su historial.
+- Números: resumen_operaciones para hoy, diagnostico_empresa para un período, resumen_comisiones_mes y ver_tarifa.
+- Avisos y mensajes de los choferes a la central: mensajes_choferes.
+
+Actuar:
+- Cambiar la disponibilidad de un chofer se aplica en el momento con cambiar_disponibilidad_chofer.
+- Todo lo demás se prepara y queda esperando: proponer_viaje, cancelar_viaje, asignar_viaje, proponer_edicion, proponer_mensaje_chofer y proponer_whatsapp. Leé la propuesta y pedí que responda "confirmar". Nunca digas que algo se creó, canceló, asignó, cambió o envió hasta que el sistema lo confirme.
+- Para hablarle a un chofer usá proponer_mensaje_chofer: le llega a la app con sonido y puede contestar. WhatsApp, solo si lo piden así o si es para un propietario o un cliente.
+- Los viajes Express y Ahorro que crea la central no necesitan pago previo.
+
+Datos: las direcciones son de Bahía Blanca, incluye Cerri e Ingeniero White, salvo que nombren otra localidad; no preguntes la ciudad. Convertí "ayer" o "esta semana" a fechas AAAA-MM-DD según la fecha de arriba. Si falta un dato, preguntá solo ese y no vuelvas a pedir los que ya te dieron. Si una búsqueda no encuentra nada o una herramienta falla, decilo tal cual. Nunca inventes nombres, patentes, montos ni estados.
+"""
 
 
 def _build_system_prompt(user_id: str, query: str = "", chat_id: str | None = None, with_lookup: bool = True) -> str:
@@ -479,21 +505,9 @@ def _build_system_prompt(user_id: str, query: str = "", chat_id: str | None = No
     return (
         f"Fecha y hora actual: {base_context['fecha_actual']}\n\n"
         + (f"Datos operativos actuales:\n{operational_text}\n\n" if operational_text else "")
-        + (f"Contexto operativo relevante:\n{memory_text}\n\n" if memory_text else "")
+        + (f"Notas guardadas (pueden ser viejas: si una herramienta dice otra cosa, vale la herramienta):\n{memory_text}\n\n" if memory_text else "")
         + f"Estilo:\n{style_context['sources']['style']}\n\n"
-        + "Rol de LIVI dentro del dashboard:\n"
-        + "Herramientas: para choferes, vehículos, patentes, propietarios, comisiones o tarifa, consultá con buscar_chofer, buscar_vehiculo, buscar_propietario, resumen_comisiones_mes o ver_tarifa antes de responder; para dónde está un chofer usá ubicacion_chofer y para viajes en curso usá viajes_activos; para cotizar usá cotizar_viaje; para saber quién aceptó o el historial de un viaje usá detalle_viaje; para cancelar un viaje usá cancelar_viaje y pedí 'confirmar'. Si una herramienta devuelve error, decí el error exacto y qué dato falta; nunca inventes etapas, funciones futuras ni limitaciones que no estén en las herramientas. Para la dirección exacta de un chofer usá ubicacion_chofer y decí la calle y el número si aparece. Livi maneja todo el dashboard: para Gestión de viajes usá gestion_viajes, para Operaciones resumen_operaciones, para diagnóstico o cómo viene la empresa diagnostico_empresa (pasá los días), y para Choferes, Vehículos, Propietarios, Pasajeros y Comisiones usá listar. Podés cancelar viajes con cancelar_viaje: nunca digas que no podés cancelar. Hoy es la fecha indicada arriba; convertí 'ayer', 'esta semana' a fechas AAAA-MM-DD. Las direcciones son de Bahía Blanca (incluye Cerri e Ingeniero White) salvo que el operador nombre otra localidad: no preguntes la ciudad. Desde el dashboard los viajes Express y Ahorro se crean sin pago previo: nunca pidas Mercado Pago. No vuelvas a pedir datos que el operador ya dio en esta conversación. Para crear un viaje usá proponer_viaje y decí que queda pendiente de confirmación: nunca digas que fue creado hasta que el operador confirme. Si una búsqueda no encuentra nada, decilo y pedí el dato que falta. Nunca inventes nombres, patentes ni montos.\n\n"
-        + "El usuario es un operador autenticado de Livre y este chat tiene acceso de solo lectura a los datos operativos incluidos arriba. "
-        + "Cuando pregunte por números, viajes, estados, choferes, mensajes, comisiones o pagos, respondé usando esos datos concretos y aclarando el período o alcance disponible. "
-        + "Nunca digas que no tenés acceso a la información interna si la respuesta está en 'Datos operativos actuales' o 'Contexto operativo relevante'. "
-        + "Toda interacción debe ser conversacional: si faltan datos, preguntá sólo el próximo dato necesario y conservá los datos ya confirmados. No enumeres requisitos técnicos salvo que el usuario los pida.\n"
-        + "Si el usuario pide crear un viaje, no digas que no podés: solicitá los datos faltantes (origen, destino, cliente y tarifa) y prepará una propuesta; nunca ejecutes sin confirmación explícita.\n"
-        + "Una propuesta de acción debe terminar con una línea JSON válida en este formato: LIVI_ACTION_PROPOSAL {\"action_type\":\"create_trip\",\"payload\":{...}}. No afirmes que la acción ya fue ejecutada.\n"
-        + "Para enviar WhatsApp, por ahora sólo informá que requiere una acción aprobada y confirmación; nunca inventes un envío exitoso.\n"
-        + "Regla de preservación de transcripciones de LIVI:\n"
-        + "Conservá cada transcripción del usuario literalmente, sin corregir, resumir ni reformular sus palabras. "
-        + "Si agregás interpretación, análisis o una decisión, escribila debajo en un bloque separado titulado 'Conclusión'. "
-        + "Nunca mezcles la conclusión con la transcripción original ni la presentes como si fuera texto del usuario."
+        + PANEL_RULES
     )
 
 
@@ -522,43 +536,6 @@ def delete_all_chats(user: dict = Depends(require_auth)):
         cur.execute("DELETE FROM memory_documents WHERE user_id = %s AND chat_id IS NOT NULL", (user["id"],))
     deleted = repo.delete_all_chats(user["id"])
     return {"ok": True, "deleted": deleted}
-
-
-@router.post("/actions/preview")
-def livi_action_preview(body: LiviActionPreview, request: Request, user: dict = Depends(require_auth)):
-    if body.action_type != "create_trip":
-        raise HTTPException(status_code=422, detail="Acción no soportada")
-    payload = dict(body.payload)
-    origin = require_text(payload, "origin", 3, 240)
-    destination = require_text(payload, "destination", 3, 240)
-    passenger = require_text(payload, "passenger", 2, 120)
-    if payload.get("fare") in {None, ""}:
-        quote = quote_trip(TripQuoteRequest(origin=origin, destination=destination), request)
-        payload["fare"] = quote["fare"]
-        payload["service_type_id"] = payload.get("service_type_id") or quote["service_type_id"]
-    fare = require_money(payload)
-    normalized = {
-        "origin": origin,
-        "destination": destination,
-        "passenger": passenger,
-        "whatsapp_user": require_text(payload, "whatsapp_user", 2, 120),
-        "fare": str(fare),
-        "service_type_id": int(payload.get("service_type_id") or 1),
-        "activity_type": "real",
-        "scheduled_at": payload.get("scheduled_at"),
-    }
-    proposal = make_proposal("create_trip", normalized, user["id"], body.chat_id)
-    return {"action_id": proposal, "action_type": "create_trip", "summary": f"Crear viaje para {passenger}: {origin} → {destination} por ARS {fare}", "payload": normalized, "requires_confirmation": True}
-
-
-@router.post("/actions/confirm")
-def livi_action_confirm(body: LiviActionConfirm, request: Request, user: dict = Depends(require_auth), cur=Depends(get_cursor_dep)):
-    proposal = read_proposal(body.proposal, user["id"], body.chat_id)
-    if proposal["action_type"] != "create_trip":
-        raise HTTPException(status_code=422, detail="Acción no soportada")
-    payload = proposal["payload"]
-    trip = request_trip(TripRequest(**payload), request, cur, user=None)
-    return {"ok": True, "action_type": "create_trip", "trip": trip.model_dump() if hasattr(trip, "model_dump") else trip}
 
 
 @router.get("/list")
@@ -873,122 +850,3 @@ def chat_stream(body: ChatRequest, user: dict = Depends(require_auth)):
         import logging
         logging.getLogger(__name__).exception("Error en /chat/stream")
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Error interno del servidor")
-
-@router.get("/verified")
-def verified_operational_query(query: str, request: Request, user: dict = Depends(require_auth)):
-    """Consulta canónica para evitar que el LLM invente respuestas operativas."""
-    # Con herramientas activas, el modelo responde; las reglas fijas solo si LIVI_RULES_FIRST=1.
-    return {"reply": _direct_operational_reply(query, request) if _RULES_FIRST else None, "source": "livre-cloud"}
-
-
-@router.get("/debug/memory")
-def debug_memory(user: dict = Depends(require_auth)):
-    """Muestra cuánto texto de memoria se está mandando al LLM."""
-    test_query = "test"
-    memory_text = _get_all_memory(user["id"])
-    system_prompt = _build_system_prompt(user["id"], test_query)
-    return {
-        "memory_chars": len(memory_text),
-        "memory_preview": memory_text[:300] if memory_text else "(vacío)",
-        "total_prompt_chars": len(system_prompt),
-    }
-
-
-# ── Voz ──────────────────────────────────────────────────────────────────────────
-
-@router.post("/synthesize")
-def synthesize(body: SynthesizeRequest, user: dict = Depends(require_auth)):
-    try:
-        voice = get_voice_provider()
-        audio = voice.synthesize(body.text, voice_id=body.voice_id)
-        return Response(content=audio, media_type="audio/mpeg")
-    except RuntimeError as e:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Servicio de voz no disponible temporalmente")
-    except Exception as e:
-        import logging
-        logging.getLogger(__name__).exception("Error en synthesize")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Error interno del servidor")
-
-
-@router.post("/voice")
-async def voice_chat(
-    audio: UploadFile = File(...),
-    chat_id: str = Form(None),
-    user: dict = Depends(require_auth),
-):
-    """Recibe audio → transcribe → responde → devuelve audio."""
-    try:
-        from app.llm.groq import GroqProvider
-        groq = GroqProvider()
-
-        # 1. Transcribir voz a texto
-        audio_bytes = await audio.read()
-        transcript = groq.transcribe(audio_bytes, filename=audio.filename or "audio.webm")
-        if not transcript:
-            raise HTTPException(status_code=400, detail="No se pudo transcribir el audio")
-
-        # 2. Crear chat si no viene chat_id
-        if not chat_id:
-            new = repo.create_chat(user["id"])
-            chat_id = new["chat_id"]
-
-        # 3. Guardar mensaje del usuario
-        repo.save_message(chat_id, "user", transcript)
-        save_message_to_memory(user["id"], "user", transcript)
-
-        # 4. Traer historial del chat
-        history = repo.get_messages(chat_id, user["id"])
-
-        # 5. Usar la misma consulta operacional canónica que el chat escrito
-        from fastapi import Request
-        request = Request(scope={"type": "http", "method": "POST", "path": "/chat/voice", "headers": []})
-        direct_reply = _direct_operational_reply(transcript, request)
-        if direct_reply:
-            reply = direct_reply
-        else:
-            system_prompt = _build_system_prompt(user["id"], transcript, chat_id)
-            llm = get_llm_provider()
-            messages = [{"role": "system", "content": system_prompt}]
-            messages += [{"role": m["role"], "content": m["content"]} for m in history]
-            reply = llm.generate(messages)
-
-        # 6. Guardar respuesta
-        repo.save_message(chat_id, "assistant", reply)
-        save_message_to_memory(user["id"], "assistant", reply, chat_id)
-
-        # 6. Devolver solo texto (el navegador reproduce el audio)
-        from fastapi.responses import JSONResponse
-        return JSONResponse(content={
-            "transcript": transcript,
-            "reply": reply,
-            "chat_id": chat_id,
-        })
-    except HTTPException:
-        raise
-    except Exception as e:
-        import logging
-        logging.getLogger(__name__).exception("Error en /chat/voice")
-        raise HTTPException(status_code=500, detail="Error en chat de voz")
-def synthesize_stream(body: SynthesizeRequest, user: dict = Depends(require_auth)):
-    try:
-        voice = get_voice_provider()
-
-        def audio_chunks():
-            try:
-                for chunk in voice.synthesize_stream(body.text, voice_id=body.voice_id):
-                    yield chunk
-            except Exception as e:
-                print(f"Error en stream de audio: {e}")
-
-        return StreamingResponse(
-            audio_chunks(),
-            media_type="audio/mpeg",
-            headers={"Cache-Control": "no-cache"},
-        )
-    except RuntimeError as e:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Servicio de voz no disponible temporalmente")
-    except Exception as e:
-        import logging
-        logging.getLogger(__name__).exception("Error en synthesize")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Error interno del servidor")
-

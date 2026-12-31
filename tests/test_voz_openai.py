@@ -26,7 +26,8 @@ def test_sin_clave_no_se_prende(monkeypatch):
 
 
 @pytest.mark.parametrize("session,tools", [
-    (live.driver_session("Lucas", "u1")[0], {"get_current_trip", "send_passenger_message", "reassign_trip", "handle_in_progress_incident"}),
+    (live.driver_session("Lucas", "u1")[0], {"get_current_trip", "send_passenger_message", "reassign_trip", "handle_in_progress_incident",
+                                                "trip_step", "notify_central", "get_central_messages", "set_availability", "get_earnings"}),
     (live.dashboard_session("u1")[0], {"ask_livi"}),
 ])
 def test_cada_app_tiene_sus_herramientas(session, tools):

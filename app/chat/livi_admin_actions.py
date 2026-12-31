@@ -11,6 +11,7 @@ import re
 import httpx
 
 from app.chat.admin_lookup import _ai, _words
+from app.chat.livi_drivers import propose_assign, propose_driver_message
 from app.core.database import get_cursor
 
 log = logging.getLogger(__name__)
@@ -301,3 +302,12 @@ def execute_whatsapp(pending: dict) -> str:
         return f"WhatsApp rechazó el mensaje ({response.status_code}). No se envió."
     et._delete_outbound_conversation((response.json() or {}).get("conversation_id") or "")
     return f"WhatsApp enviado a {pending['label']}."
+
+
+# Herramientas que preparan algo y esperan el "confirmar" del operador.
+PROPOSALS = {
+    "proponer_edicion": propose_edit,
+    "proponer_whatsapp": propose_whatsapp,
+    "proponer_mensaje_chofer": propose_driver_message,
+    "asignar_viaje": propose_assign,
+}

@@ -16,13 +16,10 @@ from app.core.staff import require_staff
 from app.core.database import get_cursor, init_db, run_migrations
 from app.chat.repository import ensure_tables
 from app.auth.router import router as auth_router
-from app.context.router import router as context_router
 from app.memory.router import router as memory_router
 from app.compiler.router import router as compiler_router
 from app.chat.router import router as chat_router
-from app.voice.realtime import router as voice_router
-from app.voice.elevenlabs import router as voice_eleven_router, patch_agent_voice
-from app.voice.gemini_live import router as voice_gemini_router
+from app.voice.agent_voice import patch_agent_voice
 from app.voice.telnyx import router as voice_telnyx_router   # ← nuevo
 from app.voice.elevenlabs_memory import router as elevenlabs_memory_router
 from app.voice.elevenlabs_postcall import router as elevenlabs_postcall_router
@@ -31,6 +28,7 @@ from app.voice.elevenlabs_trip import router as elevenlabs_trip_router
 from app.crm.edit_router import router as crm_edit_router
 from app.crm.router import router as crm_router
 from app.mobility.router import router as mobility_router
+from app.mobility.central_chat import router as central_chat_router
 from app.mobility.street_trips import router as street_trips_router
 from app.payments.router import router as payments_router, whatsapp_router as whatsapp_payments_router
 from app.integrations.meta_webhook import router as meta_webhook_router
@@ -243,15 +241,9 @@ if demo_enabled():
     from app.demo import payments as demo_payments, presence as demo_presence
     app.include_router(demo_presence.router)
     app.include_router(demo_payments.router)
-app.include_router(context_router, dependencies=_STAFF)
 app.include_router(memory_router, dependencies=_STAFF)
 app.include_router(compiler_router, dependencies=_STAFF)
 app.include_router(chat_router, dependencies=_STAFF)
-# Pruebas viejas de voz por Twilio: no piden clave y gastan crédito, así que quedan apagadas.
-if os.getenv("LIVRE_TWILIO_VOICE", "0").strip() == "1":
-    app.include_router(voice_router)
-    app.include_router(voice_eleven_router)
-    app.include_router(voice_gemini_router)
 app.include_router(voice_telnyx_router)   # ← nuevo
 app.include_router(elevenlabs_memory_router)
 app.include_router(elevenlabs_postcall_router)
@@ -272,6 +264,7 @@ app.include_router(promo_audio_router)
 app.include_router(semaforo_router)
 app.include_router(passenger_voice_router)
 app.include_router(mobility_router)
+app.include_router(central_chat_router)
 app.include_router(street_trips_router)
 app.include_router(payments_router)
 app.include_router(whatsapp_payments_router)
