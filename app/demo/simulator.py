@@ -1,12 +1,12 @@
-"""Mantiene viva la demo: autos que se mueven por calles reales y viajes que se piden, toman y terminan.
+"""Mantiene viva la demo: autos conectados que atienden, por calles reales, los viajes que piden quienes la prueban.
+
+No inventa pedidos: todo viaje nuevo lo pidió una persona.
 
 Usa la base de la demo con los mismos estados que la aplicación. Si alguien cancela o reasigna desde el panel,
 el auto suelta el viaje. Si alguien pide un viaje y ningún chofer humano lo toma, lo toma el auto más cercano.
 """
 import asyncio
 import os
-import random
-import secrets
 import time
 
 from app.core.database import get_cursor
@@ -17,7 +17,6 @@ TICK = 8
 SPEED = 11.0          # metros por segundo, unos 40 km/h
 HUMAN_WAIT = 60       # con un chofer humano libre, segundos que se lo espera antes de que tome el viaje un auto simulado
 ALONE_WAIT = 12       # sin choferes humanos conectados
-MAX_OWN_TRIPS = 4
 KEEP_DAYS = 45
 
 
@@ -49,7 +48,6 @@ class Car:
 class Simulator:
     def __init__(self, routes: list[dict]):
         self.routes, self.cars = routes, []
-        self.next_request = 0.0
         self.last_tick = time.monotonic()
 
     def start(self) -> None:
@@ -84,7 +82,6 @@ class Simulator:
                 self._move(cur, car, state[car.id], open_trips.get(car.id), elapsed)
         with get_cursor() as cur:
             self._take_waiting(cur, state)
-            self._new_request(cur, now)
 
     def _move(self, cur, car: Car, status: str, trip: dict | None, elapsed: float) -> None:
         if status == "out_of_service" and not trip:
@@ -167,30 +164,6 @@ class Simulator:
                               event_type="status_changed", previous_status=trip["status"], new_status="assigned")
             car.trip, car.stage = trip["id"], ""
 
-    def _new_request(self, cur, now: float) -> None:
-        if now < self.next_request:
-            return
-        self.next_request = now + random.uniform(60, 180)
-        cur.execute("""SELECT count(*) AS total FROM livi_trips WHERE conversation_id LIKE 'demo-live-%%'
-                        AND status IN ('searching', 'assigned', 'arriving', 'in_progress')""")
-        if cur.fetchone()["total"] >= MAX_OWN_TRIPS:
-            return
-        cur.execute("SELECT id, first_name, last_name, phone FROM livre_crm_passengers WHERE email LIKE %s ORDER BY random() LIMIT 1", ("%" + seed.DOMAIN,))
-        client = cur.fetchone()
-        if not client:
-            return
-        route, service = random.choice(self.routes), random.choice(("1", "1", "2"))
-        amount, token = seed.fare(route["km"], service), secrets.token_urlsafe(24)
-        cur.execute("""INSERT INTO livi_trips (conversation_id, tracking_token, origen, destino, origen_latitude, origen_longitude,
-                              destino_latitude, destino_longitude, whatsapp_user, whatsapp_phone, passenger_name, passenger_id,
-                              status, source, activity_type, service_type_id, service_type_name, fare, original_fare, final_fare,
-                              fare_source, route_distance_km)
-                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'searching',%s,'real',%s,%s,%s,%s,%s,'official',%s)""",
-                    (f"demo-live-{token}", token, route["origin"], route["destination"], *route["from"], *route["to"],
-                     client["phone"].lstrip("+"), client["phone"], f"{client['first_name']} {client['last_name']}", client["id"],
-                     random.choice(("whatsapp", "whatsapp", "web")), service, "Livre Express" if service == "1" else "Livre Ahorro",
-                     amount, amount, amount, route["km"]))
-
     @staticmethod
     def _approve_payments(cur) -> None:
         """En la demo no se cobra: el pago de Livre Ahorro se aprueba solo a los pocos segundos."""
@@ -206,9 +179,20 @@ def _clean() -> None:
         cur.execute("DELETE FROM livre_trip_location_history WHERE recorded_at < NOW() - INTERVAL '10 days'")
 
 
+def _remove_invented(cur) -> int:
+    """Saca los pedidos que inventaba la versión anterior; conserva los que atendió un chofer humano."""
+    cur.execute("""DELETE FROM livi_trips WHERE conversation_id LIKE 'demo-live-%%'
+                    AND (assigned_driver_user_id IS NULL OR assigned_driver_user_id LIKE 'demo-sim-%%') RETURNING id""")
+    ids = [row["id"] for row in cur.fetchall()]
+    if ids:
+        cur.execute("DELETE FROM livre_trip_location_history WHERE trip_id = ANY(%s)", (ids,))
+    return len(ids)
+
+
 def _prepare() -> Simulator:
     with get_cursor() as cur:
         routes = seed.run(cur)
+        print(f">>> [DEMO] pedidos inventados retirados: {_remove_invented(cur)}", flush=True)
     simulator = Simulator(routes)
     simulator.start()
     return simulator
